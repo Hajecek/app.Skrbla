@@ -73,22 +73,22 @@ private struct TopGlow: View {
     }
 }
 
-/// Po puštění záře nezhasne: zšedne a jako vlna se přelije přes otevírající se
-/// chat až ke spodnímu okraji, kde teprve zmizí.
+/// Po puštění záře nezhasne: zšedne, popluje dolů a zhruba v půlce obrazovky se
+/// rozplyne. Kreslí se dvakrát, pod chatem i v jeho pozadí, aby při prolnutí
+/// nezmizela a přitom nikdy nepřekryla obsah.
 struct AssistantHaze: View {
+    let height: CGFloat
+
     @Environment(\.colorScheme) private var colorScheme
     @State private var isSpread = false
 
     var body: some View {
-        GeometryReader { proxy in
-            Wave(progress: isSpread ? 1 : 0, height: proxy.size.height, colorScheme: colorScheme)
-        }
-        .ignoresSafeArea()
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
-        .onAppear {
-            withAnimation(.linear(duration: 1.1)) { isSpread = true }
-        }
+        Wave(progress: isSpread ? 1 : 0, height: height, colorScheme: colorScheme)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+            .onAppear {
+                withAnimation(.linear(duration: 1.1)) { isSpread = true }
+            }
     }
 
     private struct Wave: View, Animatable {
@@ -104,29 +104,22 @@ struct AssistantHaze: View {
         var body: some View {
             let isDark = colorScheme == .dark
             // Začíná barvou a silou záře ze stažení, aby přechod nebyl vidět.
-            let start = min(1, progress * 4)
             let tint = (isDark ? Color(hex: 0xFFF1D8) : Color(hex: 0xF2C66B))
-                .mix(with: isDark ? Color(hex: 0xC9CFD2) : Color(hex: 0x7F8B91), by: start)
-            // Sílu drží, dokud čelo vlny není dole.
-            let fade = 1 - max(0, (progress - 0.8) / 0.2)
-            let strength = (0.44 + 0.2 * start) * fade
-            // Za hřebenem se obrazovka zase čistí.
-            let crest = 0.02 + 0.6 * progress
-            let trail = max(0, 1 - 1.5 * progress)
-            let slope = trail + (1 - trail) * 0.3
+                .mix(with: isDark ? Color(hex: 0xC9CFD2) : Color(hex: 0x7F8B91), by: min(1, progress * 4))
+            let strength = 0.44 * (1 - pow(progress, 1.8))
+            let crest = 0.02 + 0.4 * progress
 
             RadialGradient(
                 stops: [
-                    .init(color: tint.opacity(strength * trail), location: 0),
-                    .init(color: tint.opacity(strength * slope), location: crest * 0.55),
-                    .init(color: tint.opacity(strength * (slope + (1 - slope) * 0.75)), location: crest * 0.82),
+                    .init(color: tint.opacity(strength * (1 - 0.7 * progress)), location: 0),
                     .init(color: tint.opacity(strength), location: crest),
-                    .init(color: tint.opacity(strength * 0.4), location: crest + (1 - crest) * 0.5),
+                    .init(color: tint.opacity(strength * 0.4), location: crest + (1 - crest) * 0.45),
+                    .init(color: tint.opacity(strength * 0.1), location: crest + (1 - crest) * 0.75),
                     .init(color: tint.opacity(0), location: 1)
                 ],
                 center: .top,
                 startRadius: 0,
-                endRadius: 240 + (height * 2.2 - 240) * pow(progress, 1.1)
+                endRadius: 240 + (height * 1.05 - 240) * progress
             )
         }
     }

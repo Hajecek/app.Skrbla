@@ -493,6 +493,7 @@ struct AssistantBackground: View {
     let screen: ScreenMetrics
 
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let isDark = colorScheme == .dark
@@ -518,6 +519,7 @@ struct AssistantBackground: View {
             .frame(width: 1700, height: 500)
             .offset(y: -250)
             .frame(width: 0, height: 0, alignment: .top)
+            if !reduceMotion { AssistantHaze(height: screen.size.height) }
         }
         .frame(width: screen.size.width, height: screen.size.height)
         .offset(y: -screen.safeTop)

@@ -79,10 +79,10 @@ struct TabMenuView: View {
                 .allowsHitTesting(overlay == nil)
 
             if overlay == .assistant, !reduceMotion {
-                AssistantHaze()
+                AssistantHaze(height: screen.size.height)
+                    .ignoresSafeArea()
                     .transition(.identity)
-                    // Nad chatem, jinak by vlnu zakryl.
-                    .zIndex(1.5)
+                    .zIndex(0.5)
             }
 
             if let overlay {
