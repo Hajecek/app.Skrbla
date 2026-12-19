@@ -2,20 +2,28 @@
 //  MascotView.swift
 //  Skrbla
 //
-//  Plyšová květina do chatu. Látku umí jen webová verze knihovny bot-avatars,
-//  proto ji kreslí WKWebView ze souboru Mascot.html (viz Tools/mascot).
+//  Náš bot v chatu. Kreslí ho WKWebView ze souboru Mascot.html, který se
+//  sestavuje ze složky Bot (vzhled je v Bot/bot.json).
 //
 
 import SwiftUI
 import WebKit
 
-/// Maskot Skrbly. Na ťuknutí vyskočí, při přemýšlení hopsá.
+/// Maskot Skrbly. Na ťuknutí vyskočí, při přemýšlení hopsá, z nudy usne.
 struct MascotView: UIViewRepresentable {
     /// Velikost květiny. Plátno je větší, aby se vešel i výskok.
     static let size: CGFloat = 220
     static let canvas: CGFloat = 340
 
-    let isBusy: Bool
+    /// Hodnoty jsou názvy stavů v Bot/engine.
+    enum Mood: String {
+        case calm = "default"
+        case thinking = "working"
+        case asleep = "sleeping"
+    }
+
+    let mood: Mood
+    let onTap: () -> Void
 
     func makeUIView(context: Context) -> Container {
         let container = Container()
@@ -23,11 +31,33 @@ struct MascotView: UIViewRepresentable {
         web.frame = container.bounds
         web.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         container.addSubview(web)
+
+        // Skok si stránka obslouží sama, aplikace se o ťuknutí jen dozví.
+        let tap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.tapped))
+        tap.cancelsTouchesInView = false
+        tap.delegate = context.coordinator
+        container.addGestureRecognizer(tap)
         return container
     }
 
     func updateUIView(_ container: Container, context: Context) {
-        MascotPage.shared.isBusy = isBusy
+        context.coordinator.onTap = onTap
+        MascotPage.shared.mood = mood
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(onTap: onTap) }
+
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        var onTap: () -> Void
+
+        init(onTap: @escaping () -> Void) { self.onTap = onTap }
+
+        @objc func tapped() { onTap() }
+
+        func gestureRecognizer(
+            _ gestureRecognizer: UIGestureRecognizer,
+            shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer
+        ) -> Bool { true }
     }
 
     /// Průhledný okraj plátna nesmí brát ťuknutí okolním prvkům.
@@ -47,8 +77,8 @@ final class MascotPage: NSObject, WKNavigationDelegate {
 
     let webView: WKWebView
 
-    var isBusy = false {
-        didSet { if isBusy != oldValue { sendState() } }
+    var mood = MascotView.Mood.calm {
+        didSet { if mood != oldValue { sendState() } }
     }
 
     private override init() {
@@ -84,7 +114,7 @@ final class MascotPage: NSObject, WKNavigationDelegate {
     }
 
     private func sendState() {
-        webView.evaluateJavaScript("window.setMascot?.({ state: '\(isBusy ? "working" : "default")' })")
+        webView.evaluateJavaScript("window.setMascot?.({ state: '\(mood.rawValue)' })")
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {

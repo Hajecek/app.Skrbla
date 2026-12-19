@@ -31,12 +31,36 @@ struct AssistantView: View {
     @State private var greetingTop: CGFloat = 0
     private static let space = "assistant"
 
+    @State private var isAsleep = false
+    @State private var mascotTaps = 0
+    /// Po jaké době bez psaní bot usne.
+    private static let sleepDelay: Duration = .seconds(20)
+
     private var question: String {
         text.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     /// Při psaní a v konverzaci je maskot malý v hlavičce, jinak velký uprostřed.
     private var isMascotCompact: Bool { isFocused || !messages.isEmpty }
+
+    /// Cokoliv z tohohle se změní, bot se probudí a odpočet začne znovu.
+    private struct Activity: Equatable {
+        let text: String
+        let messages: Int
+        let isFocused, isListening, isThinking: Bool
+        let taps: Int
+    }
+
+    private var activity: Activity {
+        Activity(
+            text: text,
+            messages: messages.count,
+            isFocused: isFocused,
+            isListening: isListening,
+            isThinking: isThinking,
+            taps: mascotTaps
+        )
+    }
 
     private var isThinking: Bool {
         messages.contains { $0.content == .thinking }
@@ -63,6 +87,12 @@ struct AssistantView: View {
         .overlay(alignment: .topLeading) { mascot }
         .onGeometryChange(for: CGSize.self) { $0.size } action: { viewport = $0 }
         .coordinateSpace(.named(Self.space))
+        .task(id: activity) {
+            isAsleep = false
+            guard !isListening, !isThinking else { return }
+            try? await Task.sleep(for: Self.sleepDelay)
+            if !Task.isCancelled { isAsleep = true }
+        }
         .onAppear {
             isVisible = true
             isGreetingShown = true
@@ -106,7 +136,7 @@ struct AssistantView: View {
             // Kousek pod středem volného místa, nahoře potřebuje prostor na výskok.
             : CGPoint(x: viewport.width / 2, y: headerBottom + free * 0.52)
 
-        return MascotView(isBusy: isThinking)
+        return MascotView(mood: isThinking ? .thinking : isAsleep ? .asleep : .calm) { mascotTaps += 1 }
             .frame(width: MascotView.canvas, height: MascotView.canvas)
             .scaleEffect(isMascotCompact ? 44 / MascotView.size : large)
             .position(center)
