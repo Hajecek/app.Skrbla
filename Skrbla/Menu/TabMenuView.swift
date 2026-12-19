@@ -81,7 +81,8 @@ struct TabMenuView: View {
             if overlay == .assistant, !reduceMotion {
                 AssistantHaze()
                     .transition(.identity)
-                    .zIndex(0.5)
+                    // Nad chatem, jinak by vlnu zakryl.
+                    .zIndex(1.5)
             }
 
             if let overlay {

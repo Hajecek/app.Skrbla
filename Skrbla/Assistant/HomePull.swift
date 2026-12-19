@@ -73,24 +73,27 @@ private struct TopGlow: View {
     }
 }
 
-/// Po puštění záře nezhasne: jako šedý závoj se přelije shora dolů přes celou
-/// obrazovku a ztratí se v otevírajícím se chatu.
+/// Po puštění záře nezhasne: zšedne a jako vlna se přelije přes otevírající se
+/// chat až ke spodnímu okraji, kde teprve zmizí.
 struct AssistantHaze: View {
     @Environment(\.colorScheme) private var colorScheme
     @State private var isSpread = false
 
     var body: some View {
-        Veil(progress: isSpread ? 1 : 0, colorScheme: colorScheme)
-            .ignoresSafeArea()
-            .allowsHitTesting(false)
-            .accessibilityHidden(true)
-            .onAppear {
-                withAnimation(.linear(duration: 0.75)) { isSpread = true }
-            }
+        GeometryReader { proxy in
+            Wave(progress: isSpread ? 1 : 0, height: proxy.size.height, colorScheme: colorScheme)
+        }
+        .ignoresSafeArea()
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+        .onAppear {
+            withAnimation(.linear(duration: 1.1)) { isSpread = true }
+        }
     }
 
-    private struct Veil: View, Animatable {
+    private struct Wave: View, Animatable {
         var progress: CGFloat
+        let height: CGFloat
         let colorScheme: ColorScheme
 
         var animatableData: CGFloat {
@@ -99,10 +102,31 @@ struct AssistantHaze: View {
         }
 
         var body: some View {
-            TopGlow(
-                radius: 240 + 700 * pow(progress, 1.3),
-                strength: 0.44 * pow(max(0, 1 - progress), 2.3),
-                colorScheme: colorScheme
+            let isDark = colorScheme == .dark
+            // Začíná barvou a silou záře ze stažení, aby přechod nebyl vidět.
+            let start = min(1, progress * 4)
+            let tint = (isDark ? Color(hex: 0xFFF1D8) : Color(hex: 0xF2C66B))
+                .mix(with: isDark ? Color(hex: 0xC9CFD2) : Color(hex: 0x7F8B91), by: start)
+            // Sílu drží, dokud čelo vlny není dole.
+            let fade = 1 - max(0, (progress - 0.8) / 0.2)
+            let strength = (0.44 + 0.2 * start) * fade
+            // Za hřebenem se obrazovka zase čistí.
+            let crest = 0.02 + 0.6 * progress
+            let trail = max(0, 1 - 1.5 * progress)
+            let slope = trail + (1 - trail) * 0.3
+
+            RadialGradient(
+                stops: [
+                    .init(color: tint.opacity(strength * trail), location: 0),
+                    .init(color: tint.opacity(strength * slope), location: crest * 0.55),
+                    .init(color: tint.opacity(strength * (slope + (1 - slope) * 0.75)), location: crest * 0.82),
+                    .init(color: tint.opacity(strength), location: crest),
+                    .init(color: tint.opacity(strength * 0.4), location: crest + (1 - crest) * 0.5),
+                    .init(color: tint.opacity(0), location: 1)
+                ],
+                center: .top,
+                startRadius: 0,
+                endRadius: 240 + (height * 2.2 - 240) * pow(progress, 1.1)
             )
         }
     }
