@@ -3,7 +3,7 @@ import type { BotAvatarProps, BotAvatarShading, BotAvatarState } from './types';
 import { botAvatarPresets, stateLabels } from './presets';
 import { SHAPE_PATHS, SHAPE_PARTS } from './shapes';
 import { autoInk, richer, shade } from './color';
-import { Sim, restPose } from './engine';
+import { Sim, restPose, type Pose } from './engine';
 import { draw, LIGHT_DEFAULTS, OVERSCAN, RISE, type DrawConfig } from './draw';
 import { bakesPending, hurry, onLanded, stockLights, takeMissed, warmPlastic, type FurStyle } from './plastic';
 import { subscribe, pointer } from './ticker';
@@ -41,6 +41,8 @@ function partPaths(d: string): Path2D[] {
 
 /* the longest an avatar waits for its material before it is shown anyway */
 const SHOW_WITHIN = 4000;
+/* Skrbla: how many views of a whole turn are drawn before it is shown */
+const REHEARSAL = 24;
 /* the avatars waiting to be shown, each with whether it is ready: they are
    shown together, once all are and no bake is under way */
 const waiters = new Map<object, { ready: () => boolean; show: () => void }>();
@@ -229,7 +231,7 @@ export const BotAvatar = forwardRef<HTMLCanvasElement, BotAvatarProps>(function 
   };
 
   /* paint the current pose, sizing the backing store to the element */
-  const paint = () => {
+  const paint = (posed?: Pose) => {
     const canvas = canvasRef.current;
     const c = cfg.current;
     if (!canvas || !c || !c.path) return;
@@ -252,7 +254,7 @@ export const BotAvatar = forwardRef<HTMLCanvasElement, BotAvatarProps>(function 
        body seen from any side, with nothing of a hop or a glance in it */
     const held = heldRef.current;
     const rest0 = restPose(stateKey);
-    const pose = held ? { ...rest0, yaw: held.yaw ?? 0, pitch: held.pitch ?? rest0.pitch, roll: held.roll ?? rest0.roll } : sim.current ? sim.current.pose : rest0;
+    const pose = posed ?? (held ? { ...rest0, yaw: held.yaw ?? 0, pitch: held.pitch ?? rest0.pitch, roll: held.roll ?? rest0.roll } : sim.current ? sim.current.pose : rest0);
     draw(ctx, px, pose, c);
   };
 
@@ -296,12 +298,39 @@ export const BotAvatar = forwardRef<HTMLCanvasElement, BotAvatarProps>(function 
   };
   const me = useRef({});
   const ready = useRef(false);
+  /* Skrbla: the first turn makes films and silhouettes as it goes and runs
+     cold code, which dropped frames in the first jump. So it is drawn once,
+     unseen, a view per task, before the avatar comes in. */
+  const rehearsed = useRef(false);
+  const rehearsing = useRef(0);
+  const rehearse = (paintNow: () => void) => {
+    if (rehearsing.current) return;
+    let i = 0;
+    const step = () => {
+      rehearsing.current = 0;
+      if (shownRef.current || !canvasRef.current) return;
+      if (i++ < REHEARSAL) {
+        paint({ ...restPose(stateKey), yaw: (i / REHEARSAL) * Math.PI * 2 });
+        rehearsing.current = window.setTimeout(step, 0);
+        return;
+      }
+      rehearsed.current = true;
+      showWhenBaked(paintNow);
+    };
+    rehearsing.current = window.setTimeout(step, 0);
+  };
+  useEffect(() => () => clearTimeout(rehearsing.current), []);
   const showWhenBaked = (paintNow: () => void) => {
     showPaint.current = paintNow;
     takeMissed();
     paintNow();
-    ready.current = !takeMissed();
-    if (ready.current && !bakesPending()) {
+    const baked = !takeMissed() && !bakesPending();
+    if (baked && !rehearsed.current && !frozen && !reducedMotion()) {
+      rehearse(paintNow);
+      return;
+    }
+    ready.current = baked;
+    if (baked) {
       showReady();
       return;
     }

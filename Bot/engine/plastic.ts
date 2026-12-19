@@ -2852,12 +2852,19 @@ export function capFrame(r: Rig): Frame {
      light does not pop from one side of the sliver to the other */
   const zf = mirror * Math.min(1, Math.abs(r.facing) / 0.16);
   const { cy, sy, cp, sp } = r;
+  /* Skrbla: the true cosine for the lights. The rig's is kept off zero for
+     the outline's sake, so it jumps from one side to the other edge-on. */
+  const ct = Math.sign(cy) * Math.sqrt(Math.max(0, 1 - sy * sy));
   const local = (x: number, y: number, z: number, zk = zf): V3 =>
-    norm3([cy * x + sy * sp * y - sy * cp * z, cp * y + sp * z, zk * (sy * x - cy * sp * y + cy * cp * z)]);
+    norm3([ct * x + sy * sp * y - sy * cp * z, cp * y + sp * z, zk * (sy * x - cy * sp * y + cy * cp * z)]);
   const L = local(E_XY * lx, E_XY * ly, E_Z);
   const V = local(0, 0, 1, mirror);
   const H = norm3([L[0] + V[0], L[1] + V[1], L[2] + V[2]]);
-  const U = local(lx, ly, 0, mirror);
+  /* Skrbla: the pile's lights lie in the screen's plane, so edge-on they went
+     from one side of the body to the other in a frame, a flash twice a turn.
+     Their depth fades out toward edge-on, where both caps then look alike. */
+  const side = mirror * smooth(0, 0.7, Math.abs(r.facing));
+  const U = local(lx, ly, 0, side);
   /* the window: 80° round from the light, 34° off the view axis */
   const cw = Math.cos((80 * Math.PI) / 180), sw = Math.sin((80 * Math.PI) / 180);
   const wx = cw * lx - sw * ly, wy = sw * lx + cw * ly;
@@ -2868,7 +2875,7 @@ export function capFrame(r: Rig): Frame {
   /* screen down, un-rolled the same way as the light */
   const D = local(sr, cr, 0, mirror);
   const [kx0, ky0] = r.bx !== undefined && r.by !== undefined ? [r.bx, r.by] : backFromKey(r.lx, r.ly);
-  const K = local(cr * kx0 + sr * ky0, -sr * kx0 + cr * ky0, 0, mirror);
+  const K = local(cr * kx0 + sr * ky0, -sr * kx0 + cr * ky0, 0, side);
   return { L, V, H, U, W, A, B, D, K };
 }
 
@@ -2894,6 +2901,8 @@ interface State {
   sheen: number;
   backSoft: number;
   K: V3 | null;
+  /** the last frame's view direction (see binFor) */
+  lastV: V3 | null;
   /** bumped on every matcap rebuild */
   version: number;
   /** the matcap the texels show: the last one cross-faded into the new
@@ -2970,7 +2979,7 @@ function stateFor(ctx: CanvasRenderingContext2D, outline: string): State {
     s = {
       N: 0, img: null, mc: new Float32Array(MM * 3),
       mcPrev: new Float32Array(MM * 3), mcMix: new Float32Array(MM * 3), mixVersion: 0, blendT: 1, blendFrames: 1, sinceBuild: 0,
-      L: null, V: null, lx: NaN, ly: NaN, base: '', shadow: NaN, highlight: NaN, spread: NaN, rim: NaN, vivid: NaN, front: NaN, sheen: NaN, backSoft: NaN, K: null,
+      L: null, V: null, lx: NaN, ly: NaN, base: '', shadow: NaN, highlight: NaN, spread: NaN, rim: NaN, vivid: NaN, front: NaN, sheen: NaN, backSoft: NaN, K: null, lastV: null,
       version: 0, imgVersion: -1, imgAoK: NaN, imgForm: null, aoK: -1, aoMul: new Float32Array(256),
       scratch: [null, null], scratchIdx: 0, scratchN: 0, scratchStale: true,
       sprites: [null, null, null, null, null], sliceG: [], sliceIns: [], sliceSpr: new Map(), sliceSprKey: '', sliceSprMade: new Set(), sliceKey: '', body: [null, null], bodyIdx: 0, spriteVersion: -1, spritePx: 0, spriteFur: null, miss: [0, 0], missAt: [0, 0], turnAt: [0, 0], fade: null, lay: 1, layTmp: null, haloTmp: null,
@@ -2984,7 +2993,14 @@ function stateFor(ctx: CanvasRenderingContext2D, outline: string): State {
    one it was built for — the same resolution as a bin grid, without the
    rebuilds a direction jittering on a bin edge would cause */
 const BIN = 1 / 48;
-const moved = (a: V3, b: V3 | null) => !b || Math.abs(a[0] - b[0]) >= BIN || Math.abs(a[1] - b[1]) >= BIN || Math.abs(a[2] - b[2]) >= BIN;
+const moved = (a: V3, b: V3 | null, bin = BIN) => !b || Math.abs(a[0] - b[0]) >= bin || Math.abs(a[1] - b[1]) >= bin || Math.abs(a[2] - b[2]) >= bin;
+/* Skrbla: a turning body moves past a bin every frame, and each rebuild
+   redraws every sprite, a third of a frame's cost. The bin grows with the
+   turn, so the light is remade about every other frame (the cross-fade
+   covers the one between); at rest it is the fine one. */
+const BIN_QUICK = 0.3;
+const binFor = (v: V3, last: V3 | null) =>
+  last ? Math.min(BIN_QUICK, Math.max(BIN, 1.5 * Math.max(Math.abs(v[0] - last[0]), Math.abs(v[1] - last[1]), Math.abs(v[2] - last[2])))) : BIN;
 /** A · B for canvas affines (a, b, c, d, e, f) */
 export function mulAffine(A: readonly number[], B: readonly number[]): number[] {
   return [
@@ -3258,9 +3274,11 @@ export function drawPlasticCap(
     const l = Math.hypot(f.L[0], f.L[1]);
     return l < 0.05 ? [0, -1] : [f.L[0] / l, f.L[1] / l];
   })();
+  const bin = rig.still ? BIN : binFor(f.V, st.lastV);
+  st.lastV = f.V;
   if (
-    moved(f.L, st.L) || moved(f.V, st.V) || rig.lx !== st.lx || rig.ly !== st.ly || pal.base !== st.base ||
-    mat.shadow !== st.shadow || mat.highlight !== st.highlight || mat.spread !== st.spread || mat.rim !== st.rim || (mat.vivid ?? 0) !== st.vivid || (mat.front ?? KEY_EL) !== st.front || (mat.sheen ?? 0) !== st.sheen || (mat.backSoft ?? BACK_SOFT) !== st.backSoft || (fabric && moved(f.K, st.K))
+    moved(f.L, st.L, bin) || moved(f.V, st.V, bin) || rig.lx !== st.lx || rig.ly !== st.ly || pal.base !== st.base ||
+    mat.shadow !== st.shadow || mat.highlight !== st.highlight || mat.spread !== st.spread || mat.rim !== st.rim || (mat.vivid ?? 0) !== st.vivid || (mat.front ?? KEY_EL) !== st.front || (mat.sheen ?? 0) !== st.sheen || (mat.backSoft ?? BACK_SOFT) !== st.backSoft || (fabric && moved(f.K, st.K, bin))
   ) {
     /* the fade starts from what is showing now, so a rebuild during a
        fade does not jump */

@@ -13,7 +13,7 @@ import WebKit
 struct MascotView: UIViewRepresentable {
     /// Velikost květiny. Plátno je větší, aby se vešel i výskok.
     static let size: CGFloat = 220
-    static let canvas: CGFloat = 340
+    static let canvas: CGFloat = 360
 
     /// Hodnoty jsou názvy stavů v Bot/engine.
     enum Mood: String {
@@ -84,6 +84,8 @@ final class MascotPage: NSObject, WKNavigationDelegate {
     private override init() {
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .nonPersistent()
+        // Mimo obrazovku by systém stránku uspal a plyš by se dopékal až před očima.
+        configuration.preferences.inactiveSchedulingPolicy = .none
         webView = WKWebView(
             frame: CGRect(x: 0, y: 0, width: MascotView.canvas, height: MascotView.canvas),
             configuration: configuration

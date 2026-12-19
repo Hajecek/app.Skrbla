@@ -31,4 +31,5 @@ Po ruční úpravě `bot.json` nebo kódu: `npm run build`.
 | `playground.*`, `scripts/` | Zkušební stránka a sestavení |
 
 Naše úpravy proti původní knihovně: `eyeSize`, `eyeGap`, `faceX`, `faceY`
-a `faceScale`. Soubor `engine/LICENSE` musí u kódu zůstat.
+a `faceScale`, plynulejší otočka, navazující skoky při rychlém ťukání, světlo bez
+bliknutí z boku a zkouška otočky před prvním zobrazením. Soubor `engine/LICENSE` musí u kódu zůstat.

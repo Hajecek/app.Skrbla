@@ -16,6 +16,13 @@ const HOP_SPIN_H = 26;
    the landing's recovery after — measured in hop periods */
 const FLIP_PRE = 0.2;
 const FLIP_POST = 0.66;
+/* Skrbla: the turn starts in the crouch and settles just after contact, in
+   hop periods round the flight. Squeezed into the flight alone it ran at 26°
+   a frame, which reads as stutter however fast it is drawn. */
+const TURN_FROM = -0.1;
+const TURN_TO = 1.15;
+/* seconds the hops take to reach full strength */
+const HOP_RAMP = 0.7;
 /** The jump's numbers: an idle flip's and a click's. */
 export interface JumpConfig {
   /** how high, in body units (the body is 100 tall) */
@@ -292,6 +299,11 @@ export class Sim {
   private dartY = 0;
   private flip = new Event(flipDuration(JUMP_DEFAULTS, false));
   private flipPoked = false;
+  /* Skrbla: a tap mid-jump waits for the landing; the next crouch then
+     starts from the squash the landing has left, so nothing snaps */
+  private pokeQueued = false;
+  private flipDepth = 0;
+  private flipCarry = 0;
   private jump: JumpConfig = { ...JUMP_DEFAULTS };
   private flipAt: number;
   private flipSide = 1;
@@ -302,6 +314,11 @@ export class Sim {
   /** the hops' gain: the working weight while in the state, then held so
       a hop under way finishes whole when the state is left */
   private hopGain = 0;
+  /** whether this hop turns, whether a tap asked the next one to, and
+      whether the last hop's landing is playing */
+  private hopSpins = false;
+  private hopSpinNext = false;
+  private hopLanding = false;
   private laughEv = new Event(0.8);
   private laughAt: number;
   /* the jelly: a damped spring driven by how fast the head turns, so a
@@ -384,8 +401,12 @@ export class Sim {
         this.rollW.set(0, 1, 2, 3);
         this.lookXW.set(2, 0.5, 1.2, 12);
         this.lookYW.set(1, 0.5, 1.2, 12);
-        this.hopPhase = 0;
-        this.hopCount = 0;
+        /* back to work before the last hop is over: it carries on */
+        if (this.hopGain === 0) {
+          this.hopPhase = 0;
+          this.hopCount = 0;
+          this.hopSpins = false;
+        }
         this.laughAt = this.t + 0.5 + this.rand() * 1.2;
         break;
       case 'sleeping':
@@ -409,12 +430,24 @@ export class Sim {
 
   /** A hop and a full turn, right now, whatever the state. */
   poke() {
-    if (this.flip.active && this.flip.p < 0.6) return;
-    this.flipPoked = true;
-    this.flip.duration = flipDuration(this.jump, true);
+    /* at work it hops already: the next hop turns */
+    if (this.state === 'working') this.hopSpinNext = true;
+    /* a double tap is one jump; later in the air, one more after landing */
+    else if (!this.flip.active || this.flipAir() > 0.3) this.pokeQueued = true;
+  }
+
+  /** the flip's place in its flight: below 0 the crouch, above 1 landed */
+  private flipAir() {
+    return (this.flip.p * this.flip.duration - flipPre(this.jump, this.flipPoked)) / this.jump.time;
+  }
+
+  private startFlip(poked: boolean) {
+    this.flipCarry = this.flip.active ? this.flipDepth : 0;
+    this.flipPoked = poked;
+    this.flip.duration = flipDuration(this.jump, poked);
     this.flipSide = this.rand() < 0.5 ? -1 : 1;
     this.flip.fire();
-    this.flipAt = this.nextFlip(this.t, 1.1);
+    this.flipAt = this.nextFlip(this.t, poked ? 1.1 : 1);
   }
 
   /** How far the head turns to the side while idle: 1 as the gaze has
@@ -575,23 +608,22 @@ export class Sim {
     }
 
     /* idle: a full turn now and then, with a jump */
-    if (this.state === 'default' && t >= this.flipAt && !this.flip.active) {
-      this.flipPoked = false;
-      this.flip.duration = flipDuration(this.jump, false);
-      this.flipSide = this.rand() < 0.5 ? -1 : 1;
-      this.flip.fire();
-      this.flipAt = this.nextFlip(t, 1);
-    }
     this.flip.update(dt);
+    if (this.hopGain === 0) {
+      if (this.pokeQueued && (!this.flip.active || this.flipAir() >= TURN_TO)) {
+        this.pokeQueued = false;
+        this.startFlip(true);
+      } else if (this.state === 'default' && t >= this.flipAt && !this.flip.active) this.startFlip(false);
+    }
     if (this.flip.active) {
       const J = this.jump;
       /* the hop's own phase: below 0 the crouch, above 1 the recovery */
       const preS = flipPre(J, this.flipPoked);
-      const a = (this.flip.p * this.flip.duration - preS) / J.time;
+      const a = this.flipAir();
       const q = Math.min(1, Math.max(0, a));
       const arc = Math.sin(Math.PI * q);
       /* whole turns, eased in and out, no overshoot to snap back from */
-      spin += TAU * J.spin * easeInOut(q);
+      spin += TAU * J.spin * easeSine(Math.min(1, Math.max(0, (a - TURN_FROM) / (TURN_TO - TURN_FROM))));
       hopY -= J.height * arc;
       /* the crouch before take-off; then the landing squash from `land`
          seconds round the moment of contact — before it, the body braces
@@ -614,7 +646,9 @@ export class Sim {
           : rise <= 0
             ? groundShape((tl - peakT) / hold, J.groundEase)
             : risePulse(rise / J.riseTime, J.riseEase);
-      const land = (a < 0 ? crouch(Math.max(0, 1 + (a * J.time) / preS)) : tl > 0 ? depth : a < 0.2 ? hopSquash(a) : 0) * J.squash;
+      const press = crouch(Math.max(0, 1 + (a * J.time) / preS));
+      this.flipDepth = a < 0 ? this.flipCarry + (1 - this.flipCarry) * press : tl > 0 ? depth : a < 0.2 ? hopSquash(a) : 0;
+      const land = this.flipDepth * J.squash;
       sx += 0.16 * land - 0.06 * arc * J.stretch;
       sy += -0.18 * land + 0.09 * arc * J.stretch;
       /* lean into it; eyes shut for a turn */
@@ -634,28 +668,40 @@ export class Sim {
     const J = this.jump;
     const exitHold = Math.max(0, J.groundTime);
     const exitFor = exitHold + J.riseTime;
-    if (this.state === 'working') this.hopGain = ww;
-    if (this.hopGain > 0.02 && (this.state === 'working' || this.hopPhase > 0)) {
+    /* a jump under way lands before the hops begin, and a last landing
+       plays out before they begin again */
+    if (this.state === 'working' && !this.flip.active && !this.hopLanding) {
+      this.pokeQueued = false;
+      this.hopGain = Math.min(1, this.hopGain + dt / HOP_RAMP);
+    }
+    if (this.hopGain > 0) {
       this.hopPhase += dt / HOP_T;
-      if (this.hopPhase >= 1) {
+      if (this.hopPhase >= 1 && !this.hopLanding) {
         if (this.state === 'working') {
           this.hopPhase -= 1;
           this.hopCount += 1;
-        } else if ((this.hopPhase - 1) * HOP_T >= exitFor) {
-          /* the last hop has landed and settled */
-          this.hopPhase = 0;
-          this.hopGain = 0;
-        }
+          this.hopSpins = this.hopCount % 3 === 2 || this.hopSpinNext;
+          this.hopSpinNext = false;
+        } else this.hopLanding = true;
+      }
+      if (this.hopLanding && (this.hopPhase - 1) * HOP_T >= exitFor) {
+        /* the last hop has landed and settled */
+        this.hopPhase = 0;
+        this.hopCount = 0;
+        this.hopGain = 0;
+        this.hopSpins = false;
+        this.hopSpinNext = false;
+        this.hopLanding = false;
       }
       const g = this.hopGain;
       /* past 1 the body is down and only the landing is still playing */
       const q = Math.min(1, this.hopPhase);
       const arc = Math.sin(Math.PI * q);
-      const spinning = this.hopCount % 3 === 2;
+      const spinning = this.hopSpins;
       const h = spinning ? HOP_SPIN_H : 18;
       hopY -= h * arc * g;
       /* squash on landing, stretch at the top */
-      const exitT = this.state !== 'working' && this.hopPhase > 1 ? (this.hopPhase - 1) * HOP_T : -1;
+      const exitT = this.hopLanding ? (this.hopPhase - 1) * HOP_T : -1;
       const land =
         exitT < 0
           ? hopSquash(this.hopPhase)
@@ -665,7 +711,7 @@ export class Sim {
       sx += (0.16 * land - 0.06 * arc) * g;
       sy += (-0.18 * land + 0.09 * arc) * g;
       if (spinning) {
-        spin += TAU * easeInOut(q) * g;
+        spin += TAU * easeSine(q) * g;
         /* eyes shut for the spin */
         laugh = Math.max(laugh, arc * g);
         if (envelope(q) * g > whirl) {
