@@ -407,7 +407,7 @@ private struct AssistantMascot: View {
     let isBusy: Bool
 
     var body: some View {
-        BotAvatar(type: .clover, state: isBusy ? .working : .default, size: size)
+        BotAvatar(type: .flower, state: isBusy ? .working : .default, size: size)
             // Balíček má jen anglické popisky a stav už hlásí konverzace.
             .accessibilityHidden(true)
     }
