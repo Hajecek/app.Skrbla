@@ -5,7 +5,6 @@
 //  Chat s asistentem. Otevírá se stažením domovské obrazovky dolů.
 //
 
-import AVFAudio
 import SwiftUI
 
 struct AssistantView: View {
@@ -14,6 +13,7 @@ struct AssistantView: View {
     @EnvironmentObject private var financeStore: FinanceStore
     @Environment(\.openAddSheet) private var openAddSheet
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var greeting = AssistantGreeting.next()
@@ -21,8 +21,11 @@ struct AssistantView: View {
     @State private var messages: [AssistantMessage] = []
     @State private var reply: Task<Void, Never>?
     @State private var text = ""
-    @StateObject private var speech = SpeechRecognizer()
-    @State private var isListening = false
+    @StateObject private var recorder = VoiceRecorder()
+    /// O kolik prst při držení mikrofonu ujel doleva.
+    @State private var voiceDrag: CGFloat = 0
+    /// Od jakého tažení doleva se nahrávka zruší.
+    private static let cancelDistance: CGFloat = -90
     @State private var isVisible = false
     @State private var speechError: String?
     @FocusState private var isFocused: Bool
@@ -47,7 +50,7 @@ struct AssistantView: View {
     private struct Activity: Equatable {
         let text: String
         let messages: Int
-        let isFocused, isListening, isThinking: Bool
+        let isFocused, isRecording, isThinking: Bool
         let taps: Int
     }
 
@@ -56,11 +59,13 @@ struct AssistantView: View {
             text: text,
             messages: messages.count,
             isFocused: isFocused,
-            isListening: isListening,
+            isRecording: isVoiceActive,
             isThinking: isThinking,
             taps: mascotTaps
         )
     }
+
+    private var isVoiceActive: Bool { recorder.phase != .idle }
 
     private var isThinking: Bool {
         messages.contains { $0.content == .thinking }
@@ -89,18 +94,30 @@ struct AssistantView: View {
         .coordinateSpace(.named(Self.space))
         .task(id: activity) {
             isAsleep = false
-            guard !isListening, !isThinking else { return }
+            guard !isVoiceActive, !isThinking else { return }
             try? await Task.sleep(for: Self.sleepDelay)
             if !Task.isCancelled { isAsleep = true }
         }
         .onAppear {
             isVisible = true
             isGreetingShown = true
+            recorder.onError = { speechError = $0 }
         }
         .onDisappear {
             isVisible = false
             reply?.cancel()
-            stopListening()
+            recorder.discard()
+        }
+        .onChange(of: scenePhase) { _, phase in
+            // Na pozadí mikrofon neběží, nahrávka počká v náhledu.
+            if phase == .background { recorder.stop() }
+        }
+        .sensoryFeedback(trigger: recorder.phase) { _, phase in
+            switch phase {
+            case .holding: .impact(weight: .medium)
+            case .locked, .preview, .deleting: .impact(weight: .light)
+            case .idle: nil
+            }
         }
     }
 
@@ -244,7 +261,7 @@ struct AssistantView: View {
 
     private func send(_ question: String) {
         guard !question.isEmpty else { return }
-        stopListening()
+        recorder.discard()
         text = ""
         speechError = nil
 
@@ -291,101 +308,109 @@ struct AssistantView: View {
 
     private var inputField: some View {
         HStack(spacing: 0) {
-            Menu {
-                Button("Přidat výdaj", systemImage: ExpenseKind.expense.systemImage) { openAdd(.expense) }
-                Button("Přidat příjem", systemImage: ExpenseKind.income.systemImage) { openAdd(.income) }
-            } label: {
-                Image(systemName: "plus")
-                    .font(.system(size: 20, weight: .medium))
-                    .frame(width: 44, height: 48)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .foregroundStyle(.primary.opacity(0.7))
-            .accessibilityLabel("Přidat záznam")
+            HStack(spacing: 0) {
+                Menu {
+                    Button("Přidat výdaj", systemImage: ExpenseKind.expense.systemImage) { openAdd(.expense) }
+                    Button("Přidat příjem", systemImage: ExpenseKind.income.systemImage) { openAdd(.income) }
+                } label: {
+                    Image(systemName: "plus")
+                        .font(.system(size: 20, weight: .medium))
+                        .frame(width: 44, height: 48)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.primary.opacity(0.7))
+                .accessibilityLabel("Přidat záznam")
+                .offset(x: isVoiceActive ? -10 : 0)
 
-            TextField(
-                "Zpráva",
-                text: $text,
-                prompt: Text(isListening ? "Poslouchám…" : "Napiš zprávu…"),
-                axis: .vertical
+                TextField("Zpráva", text: $text, prompt: Text("Napiš zprávu…"), axis: .vertical)
+                    .font(.system(size: 17))
+                    .lineLimit(1...4)
+                    .focused($isFocused)
+                    .tint(.primary)
+                    .padding(.vertical, 13)
+                    .offset(x: isVoiceActive ? -36 : 0)
+            }
+            .opacity(isVoiceActive ? 0 : 1)
+            .animation(.easeOut(duration: isVoiceActive ? 0.12 : 0.2), value: isVoiceActive)
+            .allowsHitTesting(!isVoiceActive)
+            .accessibilityHidden(isVoiceActive)
+
+            VoiceTrailingButton(
+                showsSend: showsSend,
+                isHolding: recorder.phase == .holding,
+                isMicrophoneEnabled: recorder.phase == .idle,
+                onPress: startRecording,
+                onDrag: dragRecording,
+                onRelease: { recorder.lock() },
+                onStartLocked: {
+                    startRecording()
+                    recorder.lock()
+                },
+                onSend: { isVoiceActive ? sendRecording() : send(question) }
             )
-            .font(.system(size: 17))
-            .lineLimit(1...4)
-            .focused($isFocused)
-            .tint(.primary)
-            .padding(.vertical, 13)
-
-            Button(action: trailingAction) {
-                Image(systemName: trailingSymbol)
-                    .font(.system(size: 20, weight: .medium))
-                    .contentTransition(.symbolEffect(.replace))
-                    .frame(width: 48, height: 48)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .foregroundStyle(.primary.opacity(0.7))
-            .accessibilityLabel(isListening ? "Ukončit diktování" : question.isEmpty ? "Diktovat" : "Odeslat")
         }
         .padding(.leading, 2)
         .frame(minHeight: 48)
-        .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .background {
+            // Pod tlačítkem vpravo, aby ho nezakrývala.
+            VoiceMessageBar(recorder: recorder, drag: voiceDrag) {
+                recorder.delete(animated: !reduceMotion)
+            }
+            .allowsHitTesting(recorder.phase == .preview)
+        }
+        // Při držení se lišta sama nafoukne a rozsvítí pod prstem.
+        .glassEffect(.regular.interactive(), in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .overlay(alignment: .topTrailing) {
+            VoiceLockBubble(isShown: recorder.phase == .locked) { recorder.stop() }
+                .offset(y: -64)
+        }
     }
 
-    private var trailingSymbol: String {
-        if isListening { return "stop.fill" }
-        return question.isEmpty ? "microphone.fill" : "arrow.up"
-    }
-
-    private func trailingAction() {
-        if isListening {
-            stopListening()
-        } else if question.isEmpty {
-            startListening()
-        } else {
-            send(question)
+    private var showsSend: Bool {
+        switch recorder.phase {
+        case .idle: !question.isEmpty
+        case .holding: false
+        case .locked, .preview: true
+        case .deleting: !recorder.isDeletedByDrag
         }
     }
 
     private func openAdd(_ kind: ExpenseKind) {
         isFocused = false
-        stopListening()
         openAddSheet?(kind)
     }
 
-    // MARK: - Diktování
+    // MARK: - Hlasovka
 
-    private func startListening() {
+    private func startRecording() {
         speechError = nil
+        voiceDrag = 0
         isFocused = false
-        speech.requestAuthorization { isAuthorized, message in
-            guard isAuthorized else {
-                speechError = message
-                return
-            }
-            Task {
-                let canRecord = await AVAudioApplication.requestRecordPermission()
-                // Mezitím mohl uživatel okno zavřít nebo začít psát.
-                guard isVisible, !isListening, text.isEmpty else { return }
-                guard canRecord else {
-                    speechError = "Přístup k mikrofonu byl zamítnut."
-                    return
-                }
-                isListening = true
-                speech.start { text = $0 } onFinish: {
-                    isListening = false
-                } onError: { message in
-                    speechError = message
-                    isListening = false
-                }
-            }
+        guard VoiceRecorder.isAuthorized else {
+            Task { speechError = await VoiceRecorder.requestAccess() }
+            return
         }
+        recorder.start()
     }
 
-    private func stopListening() {
-        guard isListening else { return }
-        isListening = false
-        speech.stop()
+    private func dragRecording(_ distance: CGFloat) {
+        guard recorder.phase == .holding else { return }
+        voiceDrag = distance
+        if distance < Self.cancelDistance { recorder.delete(animated: !reduceMotion) }
+    }
+
+    private func sendRecording() {
+        // Dokud se dopisuje přepis, bot přemýšlí.
+        let thinking = AssistantMessage(content: .thinking)
+        withAnimation(.smooth(duration: 0.4)) { messages.append(thinking) }
+        Task {
+            let transcript = await recorder.finish()
+            guard isVisible else { return }
+            guard transcript.isEmpty else { return send(transcript) }
+            withAnimation(.smooth(duration: 0.4)) { messages.removeAll { $0.id == thinking.id } }
+            speechError = "Nahrávce nebylo rozumět. Zkus to prosím znovu."
+        }
     }
 }
 
