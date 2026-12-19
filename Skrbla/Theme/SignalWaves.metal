@@ -69,7 +69,7 @@ static float3 waveRamp(float v, float3 base, float3 rim, float3 second,
 
     // Syté u okraje, pod zůstatkem tlumené, vytrácejí se u řady tlačítek.
     float depth = max(p.y / unit - 0.5 * wave, 0.0);
-    float reach = 0.60 + 0.06 * smoothNoise(float2(time * 0.25, 44.5));
+    float reach = 0.72 + 0.06 * smoothNoise(float2(time * 0.25, 44.5));
     float envelope = mix(1.0, 0.36, smoothstep(0.0, 0.20, depth))
                    * (1.0 - smoothstep(0.18, reach, depth));
     float topValue = envelope * glow * mix(0.08, 1.0, band);

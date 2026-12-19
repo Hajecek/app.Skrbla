@@ -81,6 +81,7 @@ struct SubscriptionView: View {
             }
             .listStyle(.insetGrouped)
             .scrollContentBackground(.hidden)
+            .collapsesTabBar()
             .background(SkrblaTheme.background(colorScheme).ignoresSafeArea())
             .navigationTitle("Předplatné")
             .navigationBarTitleDisplayMode(.large)

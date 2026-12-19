@@ -5,27 +5,6 @@
 
 import SwiftUI
 
-/// Stejný vzor jako Provikart – profil v systémovém toolbaru (Liquid Glass dodá iOS).
-struct ProfileBarButton: View {
-    @EnvironmentObject private var authState: AuthState
-    private let toolbarAvatarSize: CGFloat = 30
-
-    var body: some View {
-        NavigationLink {
-            ProfileView()
-                .environmentObject(authState)
-        } label: {
-            UserAvatarView(user: authState.currentUser, size: toolbarAvatarSize, showsBorder: false)
-                .clipShape(Circle())
-                .frame(width: 44, height: 44, alignment: .center)
-                .contentShape(Circle())
-                .accessibilityLabel("Profil")
-                .accessibilityHidden(true)
-        }
-        .buttonStyle(.plain)
-    }
-}
-
 struct UserAvatarView: View {
     let user: LocalUser?
     var size: CGFloat = 44

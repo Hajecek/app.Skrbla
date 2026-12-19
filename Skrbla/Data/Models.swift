@@ -45,6 +45,20 @@ enum ExpenseKind: String, Codable, CaseIterable, Identifiable {
         case .income: return "+ "
         }
     }
+
+    var newEntryTitle: String {
+        switch self {
+        case .expense: return "Nový výdaj"
+        case .income: return "Nový příjem"
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .expense: return "arrow.up.right"
+        case .income: return "arrow.down.left"
+        }
+    }
 }
 
 struct Expense: Identifiable, Codable, Equatable {
@@ -55,6 +69,7 @@ struct Expense: Identifiable, Codable, Equatable {
     var category: ExpenseCategory
     var kind: ExpenseKind
     var date: Date
+    var isExcludedFromAnalytics: Bool
 
     init(
         id: UUID = UUID(),
@@ -63,7 +78,8 @@ struct Expense: Identifiable, Codable, Equatable {
         note: String = "",
         category: ExpenseCategory = .other,
         kind: ExpenseKind = .expense,
-        date: Date = Date()
+        date: Date = Date(),
+        isExcludedFromAnalytics: Bool = false
     ) {
         self.id = id
         self.title = title
@@ -72,6 +88,7 @@ struct Expense: Identifiable, Codable, Equatable {
         self.category = category
         self.kind = kind
         self.date = date
+        self.isExcludedFromAnalytics = isExcludedFromAnalytics
     }
 
     init(from decoder: Decoder) throws {
@@ -83,6 +100,7 @@ struct Expense: Identifiable, Codable, Equatable {
         category = try container.decodeIfPresent(ExpenseCategory.self, forKey: .category) ?? .other
         kind = try container.decodeIfPresent(ExpenseKind.self, forKey: .kind) ?? .expense
         date = try container.decode(Date.self, forKey: .date)
+        isExcludedFromAnalytics = try container.decodeIfPresent(Bool.self, forKey: .isExcludedFromAnalytics) ?? false
     }
 }
 

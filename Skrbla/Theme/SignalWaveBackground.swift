@@ -9,6 +9,7 @@ import SwiftUI
 struct SignalWaveBackground: View {
     /// Krytí vln vůči barvě pozadí, nižší hodnoty nechají vyniknout obsah.
     var waveOpacity: Double = 0.6
+    var isPaused = false
 
     @Environment(\.colorScheme) private var scheme
     @Environment(\.scenePhase) private var scenePhase
@@ -19,7 +20,7 @@ struct SignalWaveBackground: View {
     private static let start = Date().addingTimeInterval(-.random(in: 0...500))
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1 / 30, paused: reduceMotion || scenePhase == .background)) { timeline in
+        TimelineView(.animation(minimumInterval: 1 / 30, paused: isPaused || reduceMotion || scenePhase == .background)) { timeline in
             let time = reduceMotion ? 0 : timeline.date.timeIntervalSince(Self.start)
             Rectangle()
                 .fill(palette.base)
@@ -49,7 +50,7 @@ struct SignalWaveBackground: View {
         let base, rim, second, middle, fourth, core: Color
 
         static let dark = Palette(
-            base: SkrblaTheme.night,
+            base: SkrblaTheme.background(.dark),
             rim: Color(hex: 0x4434B0),
             second: Color(hex: 0x5D82E4),
             middle: Color(hex: 0x8FD8C6),
@@ -59,7 +60,7 @@ struct SignalWaveBackground: View {
 
         /// Stejné odstíny zesvětlené tak, aby na nich zůstal čitelný tmavý text.
         static let light = Palette(
-            base: SkrblaTheme.fog,
+            base: SkrblaTheme.background(.light),
             rim: Color(hex: 0xC3BDF3),
             second: Color(hex: 0xB0C5F8),
             middle: Color(hex: 0xC4F0E5),

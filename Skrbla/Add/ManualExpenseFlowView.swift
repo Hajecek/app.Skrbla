@@ -6,6 +6,7 @@
 import SwiftUI
 
 struct ManualExpenseFlowView: View {
+    let kind: ExpenseKind
     @Binding var isPresented: Bool
     @EnvironmentObject private var financeStore: FinanceStore
 
@@ -26,6 +27,7 @@ struct ManualExpenseFlowView: View {
             switch step {
             case .amount:
                 ManualAddView(
+                    kind: kind,
                     onContinue: { value in
                         amount = value
                         withAnimation(.easeInOut(duration: 0.25)) {
@@ -59,7 +61,7 @@ struct ManualExpenseFlowView: View {
                             DatePicker("Datum", selection: $date, displayedComponents: [.date, .hourAndMinute])
                         }
                     }
-                    .navigationTitle("Nový výdaj")
+                    .navigationTitle(kind.newEntryTitle)
                     .navigationBarTitleDisplayMode(.inline)
                     .toolbar {
                         ToolbarItem(placement: .cancellationAction) {
@@ -82,6 +84,7 @@ struct ManualExpenseFlowView: View {
             amount: NSDecimalNumber(decimal: amount).doubleValue,
             note: note.trimmingCharacters(in: .whitespacesAndNewlines),
             category: category,
+            kind: kind,
             date: date
         )
         financeStore.addExpense(expense)

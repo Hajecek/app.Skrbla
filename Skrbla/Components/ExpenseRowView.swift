@@ -1,0 +1,75 @@
+//
+//  ExpenseRowView.swift
+//  Skrbla
+//
+
+import SwiftUI
+
+/// Řádek transakce pro domovskou obrazovku, Historii i vyhledávání.
+struct ExpenseRowView: View {
+    let expense: Expense
+    var isAmountHidden = false
+
+    @Environment(\.colorScheme) private var colorScheme
+
+    static let dateFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "cs_CZ")
+        formatter.dateFormat = "d. M. yyyy, H:mm"
+        return formatter
+    }()
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 16) {
+            IconCircle(systemImage: expense.category.systemImage, color: expense.category.color)
+                .overlay(alignment: .bottomTrailing) {
+                    Image(systemName: expense.kind == .income ? "arrow.down.left" : "arrow.right")
+                        .font(.system(size: 8, weight: .bold))
+                        .foregroundStyle(.black)
+                        .frame(width: 16, height: 16)
+                        .background(.white, in: Circle())
+                        .padding(2)
+                        .background(SkrblaTheme.surface(colorScheme), in: Circle())
+                        .offset(x: 5, y: 5)
+                }
+                .accessibilityHidden(true)
+
+            VStack(alignment: .leading, spacing: 1) {
+                Text(expense.title)
+                    .font(.body.weight(.medium))
+                    .lineLimit(2)
+                Text(Self.dateFormatter.string(from: expense.date))
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                Text(expense.note.isEmpty ? expense.category.rawValue : expense.note)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+
+            Spacer(minLength: 8)
+
+            Text(isAmountHidden ? "••••" : SkrblaTheme.formatSignedAmount(expense))
+                .font(.body)
+                .foregroundStyle(expense.kind == .income ? SkrblaTheme.mint : .primary)
+                .lineLimit(1)
+        }
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// Řádek se při stisku podbarví.
+struct ExpenseRowPressStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .background {
+                RoundedRectangle(cornerRadius: 22, style: .continuous)
+                    .fill(.primary.opacity(configuration.isPressed ? 0.12 : 0))
+                    .padding(4)
+            }
+            .animation(.easeOut(duration: 0.15), value: configuration.isPressed)
+    }
+}

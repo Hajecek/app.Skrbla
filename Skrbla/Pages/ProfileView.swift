@@ -6,39 +6,39 @@
 import SwiftUI
 
 struct ProfileView: View {
+    /// Vyplněné, když se profil otevře jako překryvné okno z domovské obrazovky.
+    var onClose: (() -> Void)?
+
     @EnvironmentObject private var authState: AuthState
     @EnvironmentObject private var financeStore: FinanceStore
+    @Environment(\.openHomeOverlay) private var openHomeOverlay
+    @Environment(\.selectAppTab) private var selectAppTab
     @Environment(\.colorScheme) private var colorScheme
     @State private var isShowingEdit = false
     @State private var showLogoutConfirm = false
-    @State private var appeared = false
-
-    private let avatarSize: CGFloat = 108
-    private let avatarOverlap: CGFloat = 54
 
     var body: some View {
-        ScrollView {
-            VStack(spacing: 0) {
-                heroBand
-                contentSheet
+        ScrollView(showsIndicators: false) {
+            VStack(spacing: 16) {
+                identity
+                    .padding(.bottom, 20)
+                budgetCard
+                menuCard
+                logoutCard
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 16)
+            .padding(.bottom, 24)
+        }
+        .scrollEdgeEffectStyle(.soft, for: .top)
+        .collapsesTabBar()
+        .safeAreaBar(edge: .top) { topBar }
+        .background {
+            if onClose == nil {
+                SkrblaTheme.background(colorScheme).ignoresSafeArea()
             }
         }
-        .background(pageBackground)
-        .ignoresSafeArea(edges: .top)
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                NavigationLink {
-                    SettingsView()
-                } label: {
-                    Image(systemName: "gearshape")
-                        .font(.body.weight(.medium))
-                }
-                .accessibilityLabel("Nastavení")
-            }
-        }
-        .toolbarBackground(.hidden, for: .navigationBar)
-        .toolbarColorScheme(.dark, for: .navigationBar)
+        .toolbarVisibility(.hidden, for: .navigationBar)
         .sheet(isPresented: $isShowingEdit) {
             NavigationStack {
                 EditProfileView()
@@ -52,246 +52,149 @@ struct ProfileView: View {
         } message: {
             Text("Budete odhlášeni z vašeho účtu. Lokální data výdajů zůstanou v zařízení.")
         }
-        .onAppear {
-            withAnimation(.spring(response: 0.55, dampingFraction: 0.86)) {
-                appeared = true
+    }
+
+    private var topBar: some View {
+        HStack {
+            if let onClose {
+                GlassIconButton(systemImage: "xmark", label: "Zavřít", action: onClose)
+            }
+            Spacer()
+            Button {
+                isShowingEdit = true
+            } label: {
+                Label("Upravit", systemImage: "pencil")
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(.primary)
+                    .padding(.horizontal, 16)
+                    .frame(height: 44)
+                    .glassEffect(.regular.interactive(), in: Capsule())
+                    .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Upravit profil")
+        }
+        .padding(.horizontal, 16)
+    }
+
+    private var identity: some View {
+        VStack(spacing: 8) {
+            UserAvatarView(user: authState.currentUser, size: 98, showsBorder: false)
+                .padding(.bottom, 10)
+            Text(authState.currentUser?.displayName ?? "Uživatel")
+                .font(.system(size: 30, weight: .bold))
+                .multilineTextAlignment(.center)
+                .lineLimit(2)
+                .minimumScaleFactor(0.8)
+            if let email = authState.currentUser?.email, !email.isEmpty {
+                Text(email)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
             }
         }
+        .frame(maxWidth: .infinity)
     }
 
-    private var heroBand: some View {
-        ZStack(alignment: .bottom) {
-            heroGradient
-                .frame(height: 248)
-                .overlay(alignment: .topTrailing) {
-                    Circle()
-                        .fill(.white.opacity(0.08))
-                        .frame(width: 180, height: 180)
-                        .blur(radius: 2)
-                        .offset(x: 50, y: -30)
-                }
-                .overlay(alignment: .topLeading) {
-                    Circle()
-                        .fill(SkrblaTheme.accent.opacity(0.18))
-                        .frame(width: 120, height: 120)
-                        .blur(radius: 18)
-                        .offset(x: -40, y: 40)
-                }
-
-            VStack(spacing: 10) {
-                Text("OSOBNÍ FINANCE")
-                    .font(.caption.weight(.bold))
-                    .tracking(1.4)
-                    .foregroundStyle(.white.opacity(0.78))
-
-                Text(authState.currentUser?.displayName ?? "Uživatel")
-                    .font(.system(size: 30, weight: .bold))
-                    .foregroundStyle(.white)
-                    .multilineTextAlignment(.center)
-                    .lineLimit(2)
-                    .minimumScaleFactor(0.85)
-                    .padding(.horizontal, 28)
-
-                if let email = authState.currentUser?.email {
-                    Text(email)
-                        .font(.subheadline.weight(.medium))
-                        .foregroundStyle(.white.opacity(0.78))
-                }
-
-                Spacer(minLength: avatarOverlap + 8)
-            }
-            .padding(.top, 88)
-            .frame(maxWidth: .infinity)
-            .opacity(appeared ? 1 : 0)
-            .offset(y: appeared ? 0 : 18)
-        }
-        .overlay(alignment: .bottom) {
-            UserAvatarView(user: authState.currentUser, size: avatarSize)
-                .overlay {
-                    Circle()
-                        .stroke(Color(uiColor: .systemBackground), lineWidth: 5)
-                }
-                .shadow(color: .black.opacity(0.18), radius: 18, x: 0, y: 8)
-                .scaleEffect(appeared ? 1 : 0.82)
-                .opacity(appeared ? 1 : 0)
-                .offset(y: avatarOverlap)
-                .contextMenu {
-                    Button {
-                        isShowingEdit = true
-                    } label: {
-                        Label("Upravit profil", systemImage: "pencil")
-                    }
-                }
-        }
-        .zIndex(1)
-    }
-
-    private var heroGradient: some View {
-        LinearGradient(
-            colors: [
-                SkrblaTheme.slate,
-                SkrblaTheme.primaryDeep.opacity(0.95),
-                SkrblaTheme.secondary
-            ],
-            startPoint: .topLeading,
-            endPoint: .bottomTrailing
-        )
-    }
-
-    private var contentSheet: some View {
-        VStack(alignment: .leading, spacing: 28) {
-            identityMeta
-                .padding(.top, avatarOverlap + 18)
-
-            factsBlock
-            actionsBlock
-            logoutBlock
-        }
-        .padding(.horizontal, 22)
-        .padding(.bottom, 36)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background {
-            UnevenRoundedRectangle(
-                topLeadingRadius: 28,
-                bottomLeadingRadius: 0,
-                bottomTrailingRadius: 0,
-                topTrailingRadius: 28,
-                style: .continuous
-            )
-            .fill(Color(uiColor: .systemBackground))
-            .shadow(color: .black.opacity(colorScheme == .dark ? 0.35 : 0.08), radius: 20, y: -4)
-            .ignoresSafeArea(edges: .bottom)
-        }
-        .opacity(appeared ? 1 : 0)
-        .offset(y: appeared ? 0 : 28)
-    }
-
-    private var identityMeta: some View {
-        HStack(spacing: 12) {
-            Text("Lokální účet")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 8)
-                .background(Color(uiColor: .secondarySystemBackground), in: Capsule())
-            Spacer(minLength: 0)
-        }
-    }
-
-    private var factsBlock: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            sectionLabel("Přehled")
-            VStack(spacing: 0) {
-                factRow(title: "Výdaje celkem", value: "\(financeStore.expenses.count)")
-                thinRule
-                factRow(title: "Tento měsíc", value: SkrblaTheme.formatCurrency(financeStore.thisMonthSpent))
-                thinRule
-                factRow(title: "Předplatná", value: "\(financeStore.activeSubscriptions.count)")
-            }
-        }
-    }
-
-    private var actionsBlock: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            sectionLabel("Možnosti")
-            VStack(spacing: 10) {
-                NavigationLink {
-                    SettingsView()
-                } label: {
-                    optionLabel(
-                        title: "Nastavení",
-                        detail: "Vzhled, rozpočet, data",
-                        symbol: "slider.horizontal.3"
+    private var budgetCard: some View {
+        NavigationLink {
+            SettingsView()
+        } label: {
+            HStack {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Měsíční rozpočet")
+                        .font(.title3.weight(.bold))
+                    Text(
+                        financeStore.monthlyBudget > 0
+                            ? "Utraceno \(SkrblaTheme.formatCurrency(financeStore.thisMonthSpent)) z \(SkrblaTheme.formatCurrency(financeStore.monthlyBudget))"
+                            : "Nastavit limit útraty"
                     )
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
                 }
-                .buttonStyle(.plain)
-
-                Button {
-                    isShowingEdit = true
-                } label: {
-                    optionLabel(
-                        title: "Upravit profil",
-                        detail: "Jméno a e-mail",
-                        symbol: "person.text.rectangle"
-                    )
-                }
-                .buttonStyle(.plain)
+                Spacer()
+                Image(systemName: "chevron.right")
+                    .font(.subheadline.weight(.semibold))
+                    .frame(width: 40, height: 40)
+                    .background(.primary.opacity(0.08), in: Circle())
             }
+            .padding(16)
+            .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
+        .homeCard(translucent: onClose != nil)
     }
 
-    private var logoutBlock: some View {
+    private var menuCard: some View {
+        VStack(spacing: 0) {
+            NavigationLink {
+                SettingsView()
+            } label: {
+                menuRow("Nastavení", "gearshape.fill", detail: "Vzhled, oznámení, rozpočet, data")
+            }
+            Button {
+                openHomeOverlay?(.analytics)
+            } label: {
+                menuRow("Analýzy", "chart.bar.fill")
+            }
+            Button {
+                go(to: .history)
+            } label: {
+                menuRow("Historie", "clock.fill", badge: financeStore.expenses.count)
+            }
+            Button {
+                go(to: .subscriptions)
+            } label: {
+                menuRow("Předplatné", "repeat", badge: financeStore.activeSubscriptions.count)
+            }
+        }
+        .buttonStyle(.plain)
+        .padding(.vertical, 6)
+        .homeCard(translucent: onClose != nil)
+    }
+
+    private var logoutCard: some View {
         Button {
             showLogoutConfirm = true
         } label: {
-            Text("Odhlásit se")
-                .font(.body.weight(.semibold))
-                .foregroundStyle(.red)
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 14)
+            menuRow("Odhlásit se", "rectangle.portrait.and.arrow.right")
+                .foregroundStyle(SkrblaTheme.danger)
         }
         .buttonStyle(.plain)
-        .padding(.top, 4)
+        .homeCard(translucent: onClose != nil)
     }
 
-    private var pageBackground: some View {
-        ZStack {
-            heroGradient.ignoresSafeArea()
-            Color(uiColor: .systemBackground)
-                .ignoresSafeArea(edges: .bottom)
-                .padding(.top, 200)
-        }
+    private func go(to tab: AppTab) {
+        onClose?()
+        selectAppTab?(tab)
     }
 
-    private func sectionLabel(_ text: String) -> some View {
-        Text(text)
-            .font(.caption.weight(.bold))
-            .tracking(0.8)
-            .foregroundStyle(.secondary)
-            .textCase(.uppercase)
-    }
-
-    private func factRow(title: String, value: String) -> some View {
-        HStack(alignment: .firstTextBaseline) {
-            Text(title)
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-                .frame(width: 128, alignment: .leading)
-            Text(value)
-                .font(.subheadline.weight(.semibold))
-                .frame(maxWidth: .infinity, alignment: .trailing)
-        }
-        .padding(.vertical, 12)
-    }
-
-    private var thinRule: some View {
-        Rectangle()
-            .fill(Color.primary.opacity(0.06))
-            .frame(height: 1)
-    }
-
-    private func optionLabel(title: String, detail: String, symbol: String) -> some View {
-        HStack(spacing: 14) {
-            Image(systemName: symbol)
-                .font(.body.weight(.semibold))
-                .foregroundStyle(SkrblaTheme.primary)
-                .frame(width: 28)
+    private func menuRow(_ title: String, _ systemImage: String, detail: String? = nil, badge: Int = 0) -> some View {
+        HStack(spacing: 16) {
+            Image(systemName: systemImage)
+                .font(.system(size: 18, weight: .semibold))
+                .frame(width: 24)
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
-                    .font(.body.weight(.semibold))
-                    .foregroundStyle(.primary)
-                Text(detail)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .font(.body.weight(.medium))
+                if let detail {
+                    Text(detail)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
             }
-            Spacer(minLength: 0)
-            Image(systemName: "chevron.right")
-                .font(.caption.weight(.bold))
-                .foregroundStyle(.tertiary)
+            Spacer(minLength: 8)
+            if badge > 0 {
+                Text("\(badge)")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(SkrblaTheme.background(colorScheme))
+                    .padding(.horizontal, 9)
+                    .frame(height: 24)
+                    .background(.primary, in: Capsule())
+            }
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 14)
-        .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .padding(.horizontal, 16)
+        .frame(minHeight: 56)
+        .contentShape(Rectangle())
     }
 }
 
