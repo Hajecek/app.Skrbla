@@ -6,7 +6,6 @@
 //
 
 import AVFAudio
-import BotAvatarsKit
 import SwiftUI
 
 struct AssistantView: View {
@@ -27,10 +26,17 @@ struct AssistantView: View {
     @State private var isVisible = false
     @State private var speechError: String?
     @FocusState private var isFocused: Bool
+    @State private var viewport: CGSize = .zero
+    @State private var headerBottom: CGFloat = 0
+    @State private var greetingTop: CGFloat = 0
+    private static let space = "assistant"
 
     private var question: String {
         text.trimmingCharacters(in: .whitespacesAndNewlines)
     }
+
+    /// Při psaní a v konverzaci je maskot malý v hlavičce, jinak velký uprostřed.
+    private var isMascotCompact: Bool { isFocused || !messages.isEmpty }
 
     private var isThinking: Bool {
         messages.contains { $0.content == .thinking }
@@ -54,8 +60,9 @@ struct AssistantView: View {
         .scrollEdgeEffectStyle(.soft, for: .top)
         .safeAreaBar(edge: .top, spacing: 0) { header }
         .safeAreaInset(edge: .bottom, spacing: 0) { inputBar }
-        // Zaoblené písmo ladí s maskotem.
-        .fontDesign(.rounded)
+        .overlay(alignment: .topLeading) { mascot }
+        .onGeometryChange(for: CGSize.self) { $0.size } action: { viewport = $0 }
+        .coordinateSpace(.named(Self.space))
         .onAppear {
             isVisible = true
             isGreetingShown = true
@@ -73,17 +80,10 @@ struct AssistantView: View {
         HStack {
             GlassIconButton(systemImage: "xmark", label: "Zavřít", action: onClose)
             Spacer()
-            // V úvodu je maskot velký nad nadpisem, v konverzaci se přestěhuje sem.
-            ZStack {
-                if messages.isEmpty {
-                    AssistantOrb()
-                        .transition(.opacity)
-                } else {
-                    AssistantMascot(size: 44, isBusy: isThinking)
-                        .transition(reduceMotion ? .opacity : .scale(scale: 0.3).combined(with: .opacity))
-                }
-            }
-            .frame(width: 44, height: 44)
+            // Když je maskot velký, drží mu tu místo koule.
+            AssistantOrb()
+                .opacity(isMascotCompact ? 0 : 1)
+                .animation(.smooth(duration: 0.3), value: isMascotCompact)
         }
         .overlay {
             Text("Skrbla")
@@ -92,25 +92,46 @@ struct AssistantView: View {
         }
         .padding(.horizontal, HomeHeader.margin)
         .padding(.bottom, 4)
+        .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(Self.space)).maxY } action: { headerBottom = $0 }
+    }
+
+    // MARK: - Maskot
+
+    /// Jedna květina na celou obrazovku: mezi středem a hlavičkou se přesouvá.
+    private var mascot: some View {
+        let free = max(greetingTop - headerBottom, 0)
+        let large = min(1, free * 0.74 / MascotView.size)
+        let center = isMascotCompact
+            ? CGPoint(x: viewport.width - HomeHeader.margin - 20, y: headerBottom - 26)
+            // Kousek pod středem volného místa, nahoře potřebuje prostor na výskok.
+            : CGPoint(x: viewport.width / 2, y: headerBottom + free * 0.52)
+
+        return MascotView(isBusy: isThinking)
+            .frame(width: MascotView.canvas, height: MascotView.canvas)
+            .scaleEffect(isMascotCompact ? 44 / MascotView.size : large)
+            .position(center)
+            .animation(reduceMotion ? nil : .spring(response: 0.5, dampingFraction: 0.8), value: isMascotCompact)
+            .scaleEffect(isGreetingShown || reduceMotion ? 1 : 0.8)
+            .opacity(isGreetingShown ? 1 : 0)
+            .animation(.spring(response: 0.45, dampingFraction: 0.7).delay(0.7), value: isGreetingShown)
+            // Stav přemýšlení hlásí konverzace.
+            .accessibilityHidden(true)
     }
 
     // MARK: - Úvod
 
     private var greetingView: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            AssistantMascot(size: isFocused ? 64 : 92, isBusy: false)
-                .padding(.leading, 28)
-                .padding(.bottom, isFocused ? 10 : 20)
-                .modifier(Emerging(isShown: isGreetingShown, order: greeting.suggestions.count))
-
+        VStack(spacing: 8) {
             Text(greeting.title)
-                .font(.system(size: 36, weight: .bold))
+                // Široký řez systémového písma jako v předloze.
+                .font(.system(size: 27, weight: .bold).width(.expanded))
                 .tracking(-0.4)
-                .lineSpacing(-2)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.leading, 32)
-                // S klávesnicí se musí vejít maskot i dvouřádkový nadpis.
-                .padding(.bottom, isFocused ? 22 : 40)
+                .lineSpacing(1)
+                .multilineTextAlignment(.center)
+                .minimumScaleFactor(0.8)
+                .frame(maxWidth: .infinity)
+                .padding(.horizontal, 20)
+                .padding(.bottom, 16)
                 // Nadpis se na místě rozsvítí z šedé do bílé, až když jsou návrhy venku.
                 .opacity(isGreetingShown ? 1 : 0)
                 .animation(.linear(duration: 0.2).delay(Emerging.delay(greeting.suggestions.count)), value: isGreetingShown)
@@ -120,21 +141,22 @@ struct AssistantView: View {
                 Button {
                     send(suggestion.text)
                 } label: {
-                    HStack(spacing: 12) {
+                    HStack(spacing: 14) {
                         Image(systemName: suggestion.systemImage)
-                            .font(.system(size: 18, weight: .semibold))
-                            .foregroundStyle(.secondary)
-                            .frame(width: 26)
+                            .font(.system(size: 16, weight: .bold))
+                            .foregroundStyle(.white)
+                            .frame(width: 38, height: 38)
+                            .background(suggestion.color.gradient, in: Circle())
                         Text(suggestion.text)
-                            .font(.system(size: 18, weight: .medium))
+                            .font(.system(size: 16, weight: .semibold))
                             .multilineTextAlignment(.leading)
                             .fixedSize(horizontal: false, vertical: true)
                         Spacer(minLength: 0)
                     }
-                    .padding(.leading, 30)
-                    .padding(.trailing, 24)
-                    .padding(.top, index == 0 ? 0 : 11)
-                    .padding(.bottom, index == greeting.suggestions.count - 1 ? 0 : 11)
+                    .padding(.leading, 11)
+                    .padding(.trailing, 16)
+                    .padding(.vertical, 10)
+                    .background(.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 24, style: .continuous))
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(SkrblaPressStyle())
@@ -143,7 +165,11 @@ struct AssistantView: View {
             }
         }
         .foregroundStyle(.primary)
-        .animation(.smooth(duration: 0.3), value: isFocused)
+        .padding(.horizontal, HomeHeader.margin)
+        .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(Self.space)).minY } action: { top in
+            // S klávesnicí je květina v hlavičce a velké místo se neměří.
+            if !isFocused { greetingTop = top }
+        }
     }
 
     // MARK: - Konverzace
@@ -348,23 +374,23 @@ private struct AssistantMessage: Identifiable {
 
 struct AssistantGreeting {
     let title: String
-    let suggestions: [(systemImage: String, text: String)]
+    let suggestions: [(systemImage: String, color: Color, text: String)]
 
     static let all = [
         AssistantGreeting(title: "Kde začít?", suggestions: [
-            ("chart.bar.fill", "Za co utrácím nejvíc peněz?"),
-            ("creditcard.fill", "Kolik mě každý měsíc stojí všechna moje předplatná?"),
-            ("target", "Kolik můžu do konce měsíce ještě utratit?")
+            ("chart.bar.fill", Color(hex: 0xFF6D33), "Za co utrácím nejvíc peněz?"),
+            ("creditcard.fill", Color(hex: 0x5F93FF), "Kolik mě každý měsíc stojí všechna moje předplatná?"),
+            ("target", Color(hex: 0x22BDC2), "Kolik můžu do konce měsíce ještě utratit?")
         ]),
         AssistantGreeting(title: "S čím ti můžu\ndnes pomoct?", suggestions: [
-            ("percent", "Jak si stojím oproti minulému měsíci?"),
-            ("calendar", "Kdy mi odejde nejbližší platba za předplatné?"),
-            ("bag.fill", "Jaký byl můj největší výdaj tento měsíc?")
+            ("percent", Color(hex: 0xB44CF0), "Jak si stojím oproti minulému měsíci?"),
+            ("calendar", Color(hex: 0xE8487F), "Kdy mi odejde nejbližší platba za předplatné?"),
+            ("bag.fill", Color(hex: 0xFF6D33), "Jaký byl můj největší výdaj tento měsíc?")
         ]),
         AssistantGreeting(title: "Potřebuješ s něčím\npomoct?", suggestions: [
-            ("lightbulb.fill", "Kde se dá ušetřit?"),
-            ("arrow.down.left", "Jaké mám tento měsíc příjmy?"),
-            ("square.and.pencil", "Jak si můžu rychle zapsat nový výdaj?")
+            ("lightbulb.fill", Color(hex: 0xE0A020), "Kde se dá ušetřit?"),
+            ("arrow.down.left", Color(hex: 0x3FAE3A), "Jaké mám tento měsíc příjmy?"),
+            ("square.and.pencil", Color(hex: 0x5F93FF), "Jak si můžu rychle zapsat nový výdaj?")
         ])
     ]
 
@@ -398,18 +424,6 @@ private struct Emerging: ViewModifier {
             .animation(.easeOut(duration: 0.24).delay(delay), value: isShown)
             .offset(y: isShown || reduceMotion ? 0 : 48)
             .animation(.spring(response: 0.36, dampingFraction: 0.6).delay(delay), value: isShown)
-    }
-}
-
-/// Maskot Skrbly. Na ťuknutí vyskočí, při přemýšlení hopsá.
-private struct AssistantMascot: View {
-    let size: Double
-    let isBusy: Bool
-
-    var body: some View {
-        BotAvatar(type: .flower, state: isBusy ? .working : .default, size: size)
-            // Balíček má jen anglické popisky a stav už hlásí konverzace.
-            .accessibilityHidden(true)
     }
 }
 

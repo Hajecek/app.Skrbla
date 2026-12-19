@@ -137,6 +137,11 @@ struct HomeView: View {
             .buttonStyle(.plain)
             .accessibilityLabel("Vyhledat")
             .accessibilityAction(named: "Zeptat se Skrbly") { openHomeOverlay?(.assistant) }
+            .task {
+                // Až po rozběhnutí domovské obrazovky, ať se nezadrhne.
+                try? await Task.sleep(for: .seconds(1))
+                if !Task.isCancelled { MascotPage.preload() }
+            }
 
             GlassIconButton(systemImage: "chart.bar.fill", label: "Analýzy") {
                 openHomeOverlay?(.analytics)
