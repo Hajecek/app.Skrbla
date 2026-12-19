@@ -17,6 +17,7 @@ struct HomeView: View {
     @Environment(\.isSearchFieldActive) private var isSearchFieldActive
     @Environment(\.selectAppTab) private var selectAppTab
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @AppStorage("home.hideBalances") private var hideBalances = false
     @State private var selectedPocket: Int? = 0
@@ -24,6 +25,7 @@ struct HomeView: View {
     @State private var isShowingSettings = false
     /// 1 nahoře, 0 po odscrollování; podle toho mizí vlny na pozadí.
     @State private var backgroundVisibility: CGFloat = 1
+    @State private var pull = HomePull()
 
     private var pockets: [HomePocket] {
         [
@@ -56,8 +58,10 @@ struct HomeView: View {
                 VStack(spacing: 0) {
                     balancePager
                         .padding(.top, 70)
+                        .pullShift(pull, ratio: -0.35)
                     accountsPill
                         .padding(.top, 58)
+                        .pullShift(pull, ratio: -0.35)
                     quickActions
                         .padding(.top, 27)
 
@@ -77,9 +81,23 @@ struct HomeView: View {
             } action: { _, visibility in
                 backgroundVisibility = visibility
             }
+            .onScrollGeometryChange(for: CGFloat.self) { geometry in
+                max(0, -(geometry.contentOffset.y + geometry.contentInsets.top))
+            } action: { _, distance in
+                pull.distance = distance
+                if distance == 0 { pull.isHandedOver = false }
+            }
+            .onScrollPhaseChange { old, new in
+                // Rozhoduje až puštění prstu, do té doby jde tah vrátit.
+                if old == .interacting, new != .interacting, pull.isArmed {
+                    pull.isHandedOver = !reduceMotion
+                    openHomeOverlay?(.assistant)
+                }
+            }
             .scrollEdgeEffectStyle(.soft, for: .top)
             .collapsesTabBar()
-            .safeAreaBar(edge: .top) { header }
+            .safeAreaBar(edge: .top) { header.pullShift(pull, ratio: 0.5) }
+            .background(alignment: .top) { PullHint(pull: pull) }
             .background { pageBackground }
             .toolbarVisibility(.hidden, for: .navigationBar)
             .navigationDestination(isPresented: $isShowingSettings) { SettingsView() }
@@ -118,6 +136,7 @@ struct HomeView: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Vyhledat")
+            .accessibilityAction(named: "Zeptat se Skrbly") { openHomeOverlay?(.assistant) }
 
             GlassIconButton(systemImage: "chart.bar.fill", label: "Analýzy") {
                 openHomeOverlay?(.analytics)
@@ -448,6 +467,7 @@ struct HomeView: View {
             SkrblaTheme.background(colorScheme)
             SignalWaveBackground(isPaused: backgroundVisibility == 0)
                 .opacity(backgroundVisibility)
+            PullGlow(pull: pull)
         }
         .ignoresSafeArea()
     }

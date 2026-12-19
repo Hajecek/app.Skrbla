@@ -78,6 +78,12 @@ struct TabMenuView: View {
                 .animation(.homeOverlay, value: overlay)
                 .allowsHitTesting(overlay == nil)
 
+            if overlay == .assistant, !reduceMotion {
+                AssistantHaze()
+                    .transition(.identity)
+                    .zIndex(0.5)
+            }
+
             if let overlay {
                 overlayView(overlay)
                     .accessibilityAddTraits(.isModal)
@@ -129,6 +135,7 @@ struct TabMenuView: View {
         case .profile: return .overlayZoom(screen: screen, source: .avatar(authState.currentUser))
         case .analytics: return .overlayZoom(screen: screen, source: .analytics(screen: screen))
         case .search: return .searchReveal
+        case .assistant: return .assistant(screen: screen)
         }
     }
 
@@ -227,10 +234,15 @@ struct TabMenuView: View {
                     AnalyticsView(onClose: closeOverlay)
                 case .search:
                     SearchView(onClose: closeOverlay)
+                case .assistant:
+                    AssistantView(onClose: closeOverlay)
                 }
             }
             .toolbarVisibility(.hidden, for: .navigationBar)
             .containerBackground(.clear, for: .navigation)
+        }
+        .background(alignment: .top) {
+            if overlay == .assistant { AssistantBackground(screen: screen) }
         }
         .accessibilityAddTraits(.isModal)
         .accessibilityAction(.escape, closeOverlay)

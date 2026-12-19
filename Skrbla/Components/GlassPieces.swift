@@ -11,6 +11,7 @@ enum HomeOverlay: Hashable {
     case profile
     case analytics
     case search
+    case assistant
 }
 
 extension EnvironmentValues {

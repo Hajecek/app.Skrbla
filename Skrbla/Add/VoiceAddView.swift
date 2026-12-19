@@ -460,7 +460,11 @@ final class SpeechRecognizer: ObservableObject {
         }
     }
 
-    func start(onUpdate: @escaping (String) -> Void, onError: @escaping (String) -> Void) {
+    func start(
+        onUpdate: @escaping (String) -> Void,
+        onFinish: @escaping () -> Void = {},
+        onError: @escaping (String) -> Void
+    ) {
         stop()
 
         let session = AVAudioSession.sharedInstance()
@@ -495,7 +499,7 @@ final class SpeechRecognizer: ObservableObject {
 
         inputNode.removeTap(onBus: 0)
         inputNode.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in
-            self.request?.append(buffer)
+            request.append(buffer)
         }
 
         audioEngine.prepare()
@@ -506,22 +510,24 @@ final class SpeechRecognizer: ObservableObject {
             return
         }
 
-        task = recognizer.recognitionTask(with: request) { result, error in
-            if let result {
-                let text = result.bestTranscription.formattedString
-                DispatchQueue.main.async {
+        task = recognizer.recognitionTask(with: request) { [weak self] result, error in
+            DispatchQueue.main.async {
+                // Zrušené rozpoznávání ještě dobíhá, jeho výsledek už nikoho nezajímá.
+                guard let self, self.request === request else { return }
+                if let result {
+                    let text = result.bestTranscription.formattedString
                     self.transcript = text
                     onUpdate(text)
+                    if result.isFinal {
+                        self.stop()
+                        onFinish()
+                        return
+                    }
                 }
-                if result.isFinal {
+                if let error {
                     self.stop()
-                }
-            }
-            if let error {
-                DispatchQueue.main.async {
                     onError("Chyba rozpoznávání: \(error.localizedDescription)")
                 }
-                self.stop()
             }
         }
     }

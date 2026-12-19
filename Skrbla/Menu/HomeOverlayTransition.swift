@@ -4,7 +4,7 @@
 //
 //  Profil a analýzy se rozvinou ze svého tlačítka v hlavičce: kopie tlačítka roste
 //  a prolne se do okna, které se zvětšuje ze stejného místa. Vyhledávání roztáhne
-//  pole z hlavičky. Pozadí se mezitím rozostří a ztmaví.
+//  pole z hlavičky, asistent se prolne. Pozadí se mezitím rozostří a ztmaví.
 //
 
 import SwiftUI
@@ -157,7 +157,48 @@ private struct ScreenShape: Shape {
     }
 }
 
+/// Zavírání asistenta: celé okno se zmenší k bodu v horní části displeje a zmizí.
+private struct AssistantShrink: ViewModifier, Animatable {
+    /// 0 = otevřené okno, 1 = zmenšené a neviditelné.
+    var progress: CGFloat
+    let screen: ScreenMetrics
+
+    var animatableData: CGFloat {
+        get { progress }
+        set { progress = newValue }
+    }
+
+    func body(content: Content) -> some View {
+        let screen = screen
+        // Pružina vystřelí hned, okno se ale má rozjet pozvolna a teprve pak zrychlit.
+        let eased = pow(min(1, max(0, progress)), 2.6)
+        let scale = 1 - 0.85 * eased
+
+        content
+            .clipShape(ScreenShape(screen: screen, cornerRadius: 44 * min(1, eased * 20)))
+            .visualEffect { view, proxy in
+                let frame = proxy.frame(in: .global)
+                return view.scaleEffect(scale, anchor: UnitPoint(
+                    x: 0.5,
+                    y: frame.height > 0 ? (screen.size.height * 0.204 - frame.minY) / frame.height : 0.2
+                ))
+            }
+            .opacity(max(0, 1 - 1.35 * eased))
+    }
+}
+
 extension AnyTransition {
+    /// Otevření počká, až se domovská obrazovka rozostří.
+    static func assistant(screen: ScreenMetrics) -> AnyTransition {
+        .asymmetric(
+            insertion: .opacity.animation(.easeInOut(duration: 0.46).delay(0.2)),
+            removal: .modifier(
+                active: AssistantShrink(progress: 1, screen: screen),
+                identity: AssistantShrink(progress: 0, screen: screen)
+            )
+        )
+    }
+
     static func overlayZoom(screen: ScreenMetrics, source: ZoomSource) -> AnyTransition {
         func zoom(fade: ClosedRange<CGFloat>) -> AnyTransition {
             .modifier(
