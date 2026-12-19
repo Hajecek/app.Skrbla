@@ -54,7 +54,7 @@ struct HomeView: View {
                 .padding(.top, 8)
                 .padding(.bottom, 40)
             }
-            .background(pageBackground)
+            .background(SignalWaveBackground())
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItemGroup(placement: .topBarLeading) {
@@ -67,6 +67,7 @@ struct HomeView: View {
                     } label: {
                         Image(systemName: "gearshape")
                     }
+                    .tint(.primary)
                     .accessibilityLabel("Nastavení")
                 }
             }
@@ -113,7 +114,7 @@ struct HomeView: View {
         VStack(spacing: 10) {
             Text(pocket.label)
                 .font(.subheadline.weight(.medium))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(.primary.opacity(0.85))
                 .contentTransition(.opacity)
 
             Text(masked(SkrblaTheme.formatCurrency(pocket.amount)))
@@ -309,18 +310,6 @@ struct HomeView: View {
     private var cardFill: Color {
         SkrblaTheme.surface(colorScheme)
     }
-
-    private var pageBackground: some View {
-        ZStack {
-            SkrblaTheme.background(colorScheme)
-                .ignoresSafeArea()
-
-            RevolutWaveBackground()
-                .opacity(colorScheme == .dark ? 0.55 : 0.7)
-                .ignoresSafeArea()
-                .allowsHitTesting(false)
-        }
-    }
 }
 
 // MARK: - Model
@@ -330,97 +319,6 @@ private struct HomePocket {
     let amount: Double
     let pillTitle: String
     let detail: String
-}
-
-// MARK: - Wave background (soudržné paralelní vlnky, společný pohyb)
-
-private struct RevolutWaveBackground: View {
-    private let waveCount = 32
-    private let blueTint = Color(red: 0.45, green: 0.65, blue: 1.0)
-
-    @State private var driftAngle = Double.random(in: -0.55...0.55)
-    @State private var driftSpeed = Double.random(in: 0.28...0.48)
-
-    var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { timeline in
-            let time = timeline.date.timeIntervalSinceReferenceDate
-            waveCanvas(time: time)
-        }
-    }
-
-    private func waveCanvas(time: TimeInterval) -> some View {
-        Canvas { context, size in
-            drawWaves(context: context, size: size, time: time)
-        }
-    }
-
-    private func drawWaves(context: GraphicsContext, size: CGSize, time: TimeInterval) {
-        let sharedPhase = time * driftSpeed
-        let sharedAmplitudePulse = 0.82 + 0.18 * sin(time * 0.35)
-        let sharedWidthPulse = 0.92 + 0.08 * sin(time * 0.22 + 1.1)
-        let frequency = 2.15 * sharedWidthPulse
-        let baseAmplitude = 26 * sharedAmplitudePulse
-
-        let topY: CGFloat = -40
-        let bottomY = min(size.height * 0.46, 390)
-        let spacing = (bottomY - topY) / CGFloat(max(waveCount - 1, 1))
-
-        for i in 0..<waveCount {
-            let path = makeWavePath(
-                size: size,
-                index: i,
-                spacing: spacing,
-                startY: topY,
-                phase: sharedPhase,
-                frequency: frequency,
-                amplitude: baseAmplitude,
-                driftAngle: driftAngle
-            )
-            let fade = 1 - CGFloat(i) / CGFloat(max(waveCount - 1, 1))
-            let alpha = 0.04 + fade * 0.09
-
-            context.stroke(
-                path,
-                with: .color(Color.white.opacity(alpha * 0.9)),
-                lineWidth: 1.05
-            )
-            context.stroke(
-                path,
-                with: .color(blueTint.opacity(alpha * 0.38)),
-                lineWidth: 0.7
-            )
-        }
-    }
-
-    private func makeWavePath(
-        size: CGSize,
-        index: Int,
-        spacing: CGFloat,
-        startY: CGFloat,
-        phase: Double,
-        frequency: Double,
-        amplitude: CGFloat,
-        driftAngle: Double
-    ) -> Path {
-        var path = Path()
-        let yBase = startY + CGFloat(index) * spacing
-        let safeWidth = max(size.width, 1)
-        let slant = CGFloat(tan(driftAngle)) * 0.35
-
-        path.move(to: CGPoint(x: -30, y: yBase))
-
-        var x: CGFloat = -30
-        while x <= size.width + 50 {
-            let normalizedX = Double(x / safeWidth)
-            let angle = normalizedX * Double.pi * frequency + phase
-            let wave = CGFloat(sin(angle)) * amplitude
-            let y = yBase + wave + x * slant
-            path.addLine(to: CGPoint(x: x, y: y))
-            x += 5
-        }
-
-        return path
-    }
 }
 
 // MARK: - Revolut-style transaction row
