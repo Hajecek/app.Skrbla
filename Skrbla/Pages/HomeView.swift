@@ -21,7 +21,6 @@ struct HomeView: View {
     @AppStorage("home.hideBalances") private var hideBalances = false
     @State private var selectedPocket: Int? = 0
     @State private var selectedFeature: Int? = 0
-    @State private var isBudgetCardVisible = true
     @State private var isShowingSettings = false
     /// 1 nahoře, 0 po odscrollování; podle toho mizí vlny na pozadí.
     @State private var backgroundVisibility: CGFloat = 1
@@ -63,16 +62,13 @@ struct HomeView: View {
                         .padding(.top, 27)
 
                     VStack(spacing: 16) {
-                        if isBudgetCardVisible {
-                            budgetCard
-                        }
                         transactionsCard
                         featureCarousel
                         monthCard
                         addPill
                             .padding(.vertical, 16)
                     }
-                    .padding(.top, 18)
+                    .padding(.top, 28)
                 }
             }
             .onScrollGeometryChange(for: CGFloat.self) { geometry in
@@ -197,7 +193,8 @@ struct HomeView: View {
                 .foregroundStyle(.primary)
                 .padding(.horizontal, 16)
                 .frame(height: 40)
-                .background(chipFill, in: Capsule())
+                .glassEffect(.regular.interactive(), in: Capsule())
+                .contentShape(Capsule())
         }
         .buttonStyle(.plain)
     }
@@ -207,97 +204,63 @@ struct HomeView: View {
     private var quickActions: some View {
         HStack(alignment: .top, spacing: 0) {
             quickAction("Přidat", "plus") { openAddSheet?(.expense) }
-            quickAction("Historie", "arrow.left.arrow.right") { selectAppTab?(.history) }
-            quickAction("Analýzy", "chart.pie.fill") { openHomeOverlay?(.analytics) }
+            quickAction("Historie", "clock.fill") { selectAppTab?(.history) }
+            quickAction("Analýzy", "chart.bar.fill") { openHomeOverlay?(.analytics) }
 
-            Menu {
-                Button("Přidat příjem", systemImage: ExpenseKind.income.systemImage) { openAddSheet?(.income) }
-                Divider()
-                Button(
-                    hideBalances ? "Zobrazit částky" : "Skrýt částky",
-                    systemImage: hideBalances ? "eye" : "eye.slash"
-                ) {
-                    hideBalances.toggle()
+            // Popisek je mimo menu, jinak by systém roztáhl sklo i přes něj.
+            VStack(spacing: 10) {
+                Menu {
+                    Button("Přidat příjem", systemImage: ExpenseKind.income.systemImage) { openAddSheet?(.income) }
+                    Divider()
+                    Button(
+                        hideBalances ? "Zobrazit částky" : "Skrýt částky",
+                        systemImage: hideBalances ? "eye" : "eye.slash"
+                    ) {
+                        hideBalances.toggle()
+                    }
+                    Button("Nastavení", systemImage: "gearshape") { isShowingSettings = true }
+                } label: {
+                    quickActionIcon("ellipsis")
                 }
-                Button("Nastavení", systemImage: "gearshape") { isShowingSettings = true }
-            } label: {
-                quickActionLabel("Další", "ellipsis")
+                .buttonStyle(.plain)
+                .accessibilityLabel("Další")
+
+                quickActionTitle("Další")
+                    .accessibilityHidden(true)
             }
-            .buttonStyle(.plain)
+            .frame(maxWidth: .infinity)
         }
         .padding(.horizontal, 16)
     }
 
     private func quickAction(_ title: String, _ systemImage: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            quickActionLabel(title, systemImage)
-        }
-        .buttonStyle(SkrblaPressStyle())
-    }
-
-    private func quickActionLabel(_ title: String, _ systemImage: String) -> some View {
-        VStack(spacing: 8) {
-            Image(systemName: systemImage)
-                .font(.system(size: 19, weight: .semibold))
-                .frame(width: 48, height: 48)
-                .background(chipFill, in: Circle())
-            Text(title)
-                .font(.subheadline.weight(.medium))
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
-        }
-        .foregroundStyle(.primary)
-        .frame(maxWidth: .infinity)
-        .contentShape(Rectangle())
-    }
-
-    // MARK: - Karta rozpočtu
-
-    private var budgetCard: some View {
-        Button {
-            isShowingSettings = true
-        } label: {
-            HStack(spacing: 0) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Rozpočet na měsíc")
-                        .font(.body.weight(.medium))
-                    Text(budgetText)
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.leading)
-                }
-                Spacer(minLength: 12)
-                BudgetArt(progress: financeStore.budgetProgress)
-                    .frame(width: 130)
+            VStack(spacing: 10) {
+                quickActionIcon(systemImage)
+                quickActionTitle(title)
             }
-            .padding(.leading, 16)
-            .frame(height: 110)
+            .frame(maxWidth: .infinity)
             .contentShape(Rectangle())
         }
+        // Na stisk reaguje samo sklo.
         .buttonStyle(.plain)
-        .homeCard()
-        .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
-        .overlay(alignment: .topTrailing) {
-            Button {
-                withAnimation { isBudgetCardVisible = false }
-            } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 44, height: 44)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Skrýt kartu rozpočtu")
-        }
-        .padding(.horizontal, 16)
     }
 
-    private var budgetText: String {
-        guard financeStore.monthlyBudget > 0 else {
-            return "Nastav si limit a sleduj, kolik ti zbývá."
-        }
-        return "Utraceno \(money(financeStore.thisMonthSpent)) z \(money(financeStore.monthlyBudget))."
+    private func quickActionIcon(_ systemImage: String) -> some View {
+        Image(systemName: systemImage)
+            .font(.system(size: 22, weight: .semibold))
+            .foregroundStyle(.primary)
+            .frame(width: 60, height: 60)
+            .glassEffect(.regular.interactive(), in: Circle())
+            .contentShape(Circle())
+    }
+
+    private func quickActionTitle(_ title: String) -> some View {
+        Text(title)
+            .font(.system(.footnote, design: .rounded, weight: .semibold))
+            .foregroundStyle(.primary)
+            .lineLimit(1)
+            .minimumScaleFactor(0.8)
     }
 
     // MARK: - Transakce
@@ -480,10 +443,6 @@ struct HomeView: View {
         hideBalances ? "••••" : SkrblaTheme.formatCurrency(value)
     }
 
-    private var chipFill: Color {
-        colorScheme == .dark ? Color(hex: 0x323135) : Color(hex: 0xE4E2EA)
-    }
-
     private var pageBackground: some View {
         ZStack(alignment: .top) {
             SkrblaTheme.background(colorScheme)
@@ -504,42 +463,6 @@ private struct HomePocket {
 }
 
 // MARK: - Ilustrace karet
-
-/// Dvě nakloněné karty; spodní ukazuje čerpání rozpočtu.
-private struct BudgetArt: View {
-    let progress: Double
-
-    var body: some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(
-                    LinearGradient(colors: [.white, Color(white: 0.7)], startPoint: .top, endPoint: .bottom)
-                )
-                .frame(width: 108, height: 70)
-                .rotationEffect(.degrees(-20))
-                .offset(x: 18, y: -6)
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(
-                    LinearGradient(
-                        colors: [Color(hex: 0x2F5BFF), Color(hex: 0x8B3FD9), Color(hex: 0xE0306E)],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    )
-                )
-                .frame(width: 108, height: 70)
-                .overlay {
-                    Text("\(Int(progress * 100)) %")
-                        .font(.title3.weight(.bold))
-                        .foregroundStyle(.white)
-                }
-                .shadow(color: .black.opacity(0.35), radius: 8, y: 4)
-                .rotationEffect(.degrees(-12))
-                .offset(x: 12, y: 22)
-        }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Vyčerpáno \(Int(progress * 100)) procent rozpočtu")
-    }
-}
 
 private struct FeatureCard: View {
     let title: String
