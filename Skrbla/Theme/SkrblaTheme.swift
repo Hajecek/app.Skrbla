@@ -17,6 +17,12 @@ enum SkrblaTheme {
     static let fog2 = Color(hex: 0xD9E6D4)
     static let night = Color(hex: 0x0B1210)
     static let pine = Color(hex: 0x15231F)
+    /// Linky na domovské obrazovce a grafy.
+    static let violet = Color(hex: 0x8B3FD9)
+    /// Příjmy.
+    static let mint = Color(hex: 0x1FB58A)
+    /// Výdaje a zhoršení v analýzách.
+    static let coral = Color(hex: 0xFF4A57)
     static let ok = Color(hex: 0x1F8A4C)
 
     static let primary = lime
@@ -29,11 +35,11 @@ enum SkrblaTheme {
     static let danger = Color(hex: 0xD64545)
 
     static func background(_ scheme: ColorScheme) -> Color {
-        scheme == .dark ? night : fog
+        scheme == .dark ? .black : Color(hex: 0xF4F3F7)
     }
 
     static func surface(_ scheme: ColorScheme) -> Color {
-        scheme == .dark ? pine : .white
+        scheme == .dark ? Color(hex: 0x161518) : .white
     }
 
     static func text(_ scheme: ColorScheme) -> Color {
@@ -47,11 +53,23 @@ enum SkrblaTheme {
     static func formatCurrency(_ value: Double) -> String {
         let formatter = NumberFormatter()
         formatter.numberStyle = .decimal
-        formatter.groupingSeparator = " "
+        formatter.groupingSeparator = "\u{00A0}"
         formatter.maximumFractionDigits = value.truncatingRemainder(dividingBy: 1) == 0 ? 0 : 2
         formatter.minimumFractionDigits = 0
         let number = formatter.string(from: NSNumber(value: value)) ?? "\(value)"
-        return "\(number) Kč"
+        return "\(number)\u{00A0}Kč"
+    }
+
+    /// Rozdělí částku na celé koruny a haléře („1 234“, „,50“).
+    static func splitAmount(_ value: Double) -> (whole: String, fraction: String) {
+        let formatter = NumberFormatter()
+        formatter.numberStyle = .decimal
+        formatter.groupingSeparator = "\u{00A0}"
+        formatter.decimalSeparator = ","
+        formatter.minimumFractionDigits = 2
+        formatter.maximumFractionDigits = 2
+        let text = formatter.string(from: NSNumber(value: value)) ?? "0,00"
+        return (String(text.dropLast(3)), String(text.suffix(3)))
     }
 
     static func formatDate(_ date: Date, style: DateFormatter.Style = .medium) -> String {
@@ -71,6 +89,21 @@ enum SkrblaTheme {
 
     static func formatSignedAmount(_ expense: Expense) -> String {
         "\(expense.kind.signedPrefix)\(formatCurrency(expense.amount))"
+    }
+}
+
+extension ExpenseCategory {
+    var color: Color {
+        switch self {
+        case .food: return Color(hex: 0xFF6D33)
+        case .transport: return Color(hex: 0x5F93FF)
+        case .housing: return Color(hex: 0x22BDC2)
+        case .shopping: return Color(hex: 0xB44CF0)
+        case .entertainment: return Color(hex: 0xE8487F)
+        case .health: return Color(hex: 0x3FAE3A)
+        case .subscriptions: return Color(hex: 0x6C5CE7)
+        case .other: return Color(hex: 0x6E6C75)
+        }
     }
 }
 

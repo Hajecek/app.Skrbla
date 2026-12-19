@@ -9,6 +9,7 @@ struct HistoryView: View {
     @EnvironmentObject private var authState: AuthState
     @EnvironmentObject private var financeStore: FinanceStore
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.openExpense) private var openExpense
     @State private var selectedCategory: ExpenseCategory?
     @State private var searchText = ""
 
@@ -57,11 +58,12 @@ struct HistoryView: View {
                     ForEach(filteredGroups, id: \.date) { group in
                         Section(SkrblaTheme.formatDayHeader(group.date)) {
                             ForEach(group.items) { expense in
-                                NavigationLink {
-                                    ExpenseDetailView(expense: expense)
+                                Button {
+                                    openExpense?(expense)
                                 } label: {
                                     ExpenseRowView(expense: expense)
                                 }
+                                .foregroundStyle(.primary)
                                 .listRowBackground(SkrblaTheme.surface(colorScheme))
                             }
                             .onDelete { offsets in
@@ -73,6 +75,7 @@ struct HistoryView: View {
             }
             .listStyle(.insetGrouped)
             .scrollContentBackground(.hidden)
+            .collapsesTabBar()
             .background(SkrblaTheme.background(colorScheme).ignoresSafeArea())
             .navigationTitle("Historie")
             .navigationBarTitleDisplayMode(.large)
@@ -96,95 +99,6 @@ struct HistoryView: View {
                 }
             }
         }
-    }
-}
-
-struct ExpenseDetailView: View {
-    @EnvironmentObject private var financeStore: FinanceStore
-    @Environment(\.dismiss) private var dismiss
-    @State var expense: Expense
-    @State private var amountText = ""
-    @State private var showDeleteConfirm = false
-
-    private var canSave: Bool {
-        let titleOK = !expense.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        return titleOK && parsedAmount != nil
-    }
-
-    private var parsedAmount: Double? {
-        let normalized = amountText
-            .replacingOccurrences(of: " ", with: "")
-            .replacingOccurrences(of: ",", with: ".")
-        guard let value = Double(normalized), value > 0 else { return nil }
-        return value
-    }
-
-    var body: some View {
-        Form {
-            Section {
-                Picker("Typ", selection: $expense.kind) {
-                    ForEach(ExpenseKind.allCases) { kind in
-                        Text(kind.rawValue).tag(kind)
-                    }
-                }
-                .pickerStyle(.segmented)
-
-                TextField("Částka", text: $amountText)
-                    .keyboardType(.decimalPad)
-                    .font(.title2.weight(.bold))
-                    .foregroundStyle(expense.kind == .income ? SkrblaTheme.limeDeep : .primary)
-            } header: {
-                Text("Částka")
-            } footer: {
-                Text(expense.kind == .income ? "Příjem navyšuje zůstatek." : "Výdaj se odečítá z rozpočtu.")
-            }
-
-            Section("Detaily") {
-                TextField("Název", text: $expense.title)
-                TextField("Poznámka", text: $expense.note)
-                Picker("Kategorie", selection: $expense.category) {
-                    ForEach(ExpenseCategory.allCases) { item in
-                        Text(item.rawValue).tag(item)
-                    }
-                }
-                DatePicker("Datum", selection: $expense.date)
-            }
-            Section {
-                Button("Uložit změny") {
-                    guard let amount = parsedAmount else { return }
-                    expense.amount = amount
-                    expense.title = expense.title.trimmingCharacters(in: .whitespacesAndNewlines)
-                    expense.note = expense.note.trimmingCharacters(in: .whitespacesAndNewlines)
-                    financeStore.updateExpense(expense)
-                    dismiss()
-                }
-                .disabled(!canSave)
-                .fontWeight(.semibold)
-
-                Button("Smazat", role: .destructive) {
-                    showDeleteConfirm = true
-                }
-            }
-        }
-        .navigationTitle("Detail")
-        .navigationBarTitleDisplayMode(.inline)
-        .onAppear {
-            amountText = formatAmountForEditing(expense.amount)
-        }
-        .alert("Smazat záznam?", isPresented: $showDeleteConfirm) {
-            Button("Smazat", role: .destructive) {
-                financeStore.deleteExpense(id: expense.id)
-                dismiss()
-            }
-            Button("Zrušit", role: .cancel) {}
-        }
-    }
-
-    private func formatAmountForEditing(_ value: Double) -> String {
-        if value.truncatingRemainder(dividingBy: 1) == 0 {
-            return String(format: "%.0f", value)
-        }
-        return String(format: "%.2f", value).replacingOccurrences(of: ".", with: ",")
     }
 }
 

@@ -9,6 +9,7 @@ import SwiftUI
 import UIKit
 
 struct ManualAddView: View {
+    let kind: ExpenseKind
     @State private var rawInput: String = "" // Stores digits and optional decimal separator
     @State private var isFocused: Bool = true
     @State private var amountScale: CGFloat = 1.0
@@ -126,7 +127,11 @@ struct ManualAddView: View {
 
     var body: some View {
         ZStack(alignment: .topTrailing) {
-            Color.black.ignoresSafeArea()
+            ZStack(alignment: .top) {
+                Color.black
+                FlowLinesBackground()
+            }
+            .ignoresSafeArea()
 
             Button(action: onClose) {
                 Image(systemName: "xmark")
@@ -135,6 +140,15 @@ struct ManualAddView: View {
                     .padding(.trailing, 24)
                     .padding(.top, 24)
             }
+            .accessibilityLabel("Zavřít")
+
+            Text(kind.newEntryTitle)
+                .font(.headline)
+                .foregroundStyle(.white)
+                .frame(maxWidth: .infinity)
+                .padding(.top, 28)
+                .allowsHitTesting(false)
+                .accessibilityAddTraits(.isHeader)
 
             VStack(spacing: 0) {
                 Spacer()
@@ -342,7 +356,7 @@ struct ManualAddView: View {
 struct AmountInputView_Previews: PreviewProvider {
     static var previews: some View {
         Group {
-            ManualAddView()
+            ManualAddView(kind: .expense)
                 .preferredColorScheme(.dark)
         }
     }
