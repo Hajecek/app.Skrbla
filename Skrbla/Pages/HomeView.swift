@@ -146,7 +146,7 @@ struct HomeView: View {
         }
         .scrollTargetBehavior(.paging)
         .scrollPosition(id: $selectedPocket)
-        .frame(height: 94)
+        .frame(height: 108)
         .sensoryFeedback(.selection, trigger: selectedPocket)
     }
 
@@ -169,12 +169,12 @@ struct HomeView: View {
 
     /// Celé koruny velké, haléře a měna malé.
     private func balanceText(_ amount: Double) -> Text {
-        let large = Font.system(size: 46, weight: .semibold)
+        let large = Font.system(size: 54, weight: .bold, design: .rounded)
         guard !hideBalances else { return Text("••••").font(large) }
 
         let parts = SkrblaTheme.splitAmount(amount)
         let whole = Text(parts.whole).font(large)
-        let rest = Text("\(parts.fraction) Kč").font(.system(size: 22, weight: .semibold))
+        let rest = Text("\(parts.fraction)\u{00A0}Kč").font(.system(size: 30, weight: .semibold, design: .rounded))
         return Text("\(whole)\(rest)")
     }
 
@@ -400,7 +400,7 @@ struct HomeView: View {
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                     Text(money(financeStore.thisMonthIncome - financeStore.thisMonthSpent))
-                        .font(.system(size: 32, weight: .bold))
+                        .font(.system(size: 32, weight: .bold, design: .rounded))
                         .lineLimit(1)
                         .minimumScaleFactor(0.6)
                 }
