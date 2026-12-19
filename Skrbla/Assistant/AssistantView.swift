@@ -6,6 +6,7 @@
 //
 
 import AVFAudio
+import BotAvatarsKit
 import SwiftUI
 
 struct AssistantView: View {
@@ -31,6 +32,10 @@ struct AssistantView: View {
         text.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    private var isThinking: Bool {
+        messages.contains { $0.content == .thinking }
+    }
+
     var body: some View {
         ScrollView(showsIndicators: false) {
             Group {
@@ -49,6 +54,8 @@ struct AssistantView: View {
         .scrollEdgeEffectStyle(.soft, for: .top)
         .safeAreaBar(edge: .top, spacing: 0) { header }
         .safeAreaInset(edge: .bottom, spacing: 0) { inputBar }
+        // Zaoblené písmo ladí s maskotem.
+        .fontDesign(.rounded)
         .onAppear {
             isVisible = true
             isGreetingShown = true
@@ -66,7 +73,17 @@ struct AssistantView: View {
         HStack {
             GlassIconButton(systemImage: "xmark", label: "Zavřít", action: onClose)
             Spacer()
-            AssistantOrb()
+            // V úvodu je maskot velký nad nadpisem, v konverzaci se přestěhuje sem.
+            ZStack {
+                if messages.isEmpty {
+                    AssistantOrb()
+                        .transition(.opacity)
+                } else {
+                    AssistantMascot(size: 44, isBusy: isThinking)
+                        .transition(reduceMotion ? .opacity : .scale(scale: 0.3).combined(with: .opacity))
+                }
+            }
+            .frame(width: 44, height: 44)
         }
         .overlay {
             Text("Skrbla")
@@ -81,11 +98,19 @@ struct AssistantView: View {
 
     private var greetingView: some View {
         VStack(alignment: .leading, spacing: 0) {
+            AssistantMascot(size: isFocused ? 64 : 92, isBusy: false)
+                .padding(.leading, 28)
+                .padding(.bottom, isFocused ? 10 : 20)
+                .modifier(Emerging(isShown: isGreetingShown, order: greeting.suggestions.count))
+
             Text(greeting.title)
-                .font(.system(size: 30, weight: .semibold))
+                .font(.system(size: 36, weight: .bold))
+                .tracking(-0.4)
+                .lineSpacing(-2)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.leading, 32)
-                .padding(.bottom, 55)
+                // S klávesnicí se musí vejít maskot i dvouřádkový nadpis.
+                .padding(.bottom, isFocused ? 22 : 40)
                 // Nadpis se na místě rozsvítí z šedé do bílé, až když jsou návrhy venku.
                 .opacity(isGreetingShown ? 1 : 0)
                 .animation(.linear(duration: 0.2).delay(Emerging.delay(greeting.suggestions.count)), value: isGreetingShown)
@@ -95,20 +120,21 @@ struct AssistantView: View {
                 Button {
                     send(suggestion.text)
                 } label: {
-                    HStack(spacing: 8) {
+                    HStack(spacing: 12) {
                         Image(systemName: suggestion.systemImage)
-                            .font(.system(size: 17, weight: .semibold))
-                            .frame(width: 24)
+                            .font(.system(size: 18, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 26)
                         Text(suggestion.text)
-                            .font(.system(size: 16))
+                            .font(.system(size: 18, weight: .medium))
                             .multilineTextAlignment(.leading)
                             .fixedSize(horizontal: false, vertical: true)
                         Spacer(minLength: 0)
                     }
-                    .padding(.leading, 28)
-                    .padding(.trailing, 40)
-                    .padding(.top, index == 0 ? 0 : 10.5)
-                    .padding(.bottom, index == greeting.suggestions.count - 1 ? 0 : 10.5)
+                    .padding(.leading, 30)
+                    .padding(.trailing, 24)
+                    .padding(.top, index == 0 ? 0 : 11)
+                    .padding(.bottom, index == greeting.suggestions.count - 1 ? 0 : 11)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(SkrblaPressStyle())
@@ -117,6 +143,7 @@ struct AssistantView: View {
             }
         }
         .foregroundStyle(.primary)
+        .animation(.smooth(duration: 0.3), value: isFocused)
     }
 
     // MARK: - Konverzace
@@ -137,7 +164,7 @@ struct AssistantView: View {
         switch message.content {
         case .question(let text):
             Text(text)
-                .font(.system(size: 16))
+                .font(.system(size: 17))
                 .padding(.horizontal, 16)
                 .padding(.vertical, 11)
                 .background(.primary.opacity(0.11), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
@@ -152,7 +179,7 @@ struct AssistantView: View {
                 .accessibilityLabel("Skrbla přemýšlí")
         case .answer(let text):
             Text(text)
-                .font(.system(size: 16))
+                .font(.system(size: 17))
                 .lineSpacing(3)
                 .textSelection(.enabled)
                 .padding(.trailing, 16)
@@ -227,7 +254,7 @@ struct AssistantView: View {
                 prompt: Text(isListening ? "Poslouchám…" : "Napiš zprávu…"),
                 axis: .vertical
             )
-            .font(.system(size: 16))
+            .font(.system(size: 17))
             .lineLimit(1...4)
             .focused($isFocused)
             .tint(.primary)
@@ -371,6 +398,18 @@ private struct Emerging: ViewModifier {
             .animation(.easeOut(duration: 0.24).delay(delay), value: isShown)
             .offset(y: isShown || reduceMotion ? 0 : 48)
             .animation(.spring(response: 0.36, dampingFraction: 0.6).delay(delay), value: isShown)
+    }
+}
+
+/// Maskot Skrbly. Na ťuknutí vyskočí, při přemýšlení hopsá.
+private struct AssistantMascot: View {
+    let size: Double
+    let isBusy: Bool
+
+    var body: some View {
+        BotAvatar(type: .clover, state: isBusy ? .working : .default, size: size)
+            // Balíček má jen anglické popisky a stav už hlásí konverzace.
+            .accessibilityHidden(true)
     }
 }
 
