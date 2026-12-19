@@ -20,8 +20,8 @@ struct BiometricVerificationView: View {
         ZStack {
             LinearGradient(
                 colors: [
-                    SkrblaTheme.slate,
-                    SkrblaTheme.primaryDeep.opacity(0.85),
+                    SkrblaTheme.night,
+                    Color(hex: 0x15231F),
                     SkrblaTheme.secondaryDeep
                 ],
                 startPoint: .topLeading,

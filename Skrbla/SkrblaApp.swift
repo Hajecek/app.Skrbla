@@ -3,6 +3,8 @@
 //  Skrbla
 //
 
+import FirebaseAuth
+import FirebaseCore
 import SwiftUI
 
 private let onboardingCompletedKey = "Skrbla.hasCompletedOnboarding"
@@ -45,16 +47,16 @@ struct SkrblaApp: App {
         WindowGroup {
             ZStack {
                 if showLaunchScreen {
-                    LaunchView(onFinish: { showLaunchScreen = false })
+                    LaunchView()
+                } else if !authState.isLoggedIn {
+                    LoginView()
                 } else if !hasCompletedOnboarding {
                     OnboardingView(onFinish: {
                         hasCompletedOnboarding = true
                         appDelegate.preparePushNotifications()
                     })
-                } else if authState.isLoggedIn {
-                    ContentView()
                 } else {
-                    LoginView()
+                    ContentView()
                 }
 
                 if scenePhase == .background {
@@ -77,6 +79,19 @@ struct SkrblaApp: App {
                 }
             }
             .preferredColorScheme(preferredColorScheme)
+            .animation(.easeInOut(duration: 0.25), value: showLaunchScreen)
+            .animation(.easeInOut(duration: 0.25), value: authState.isLoggedIn)
+            .animation(.easeInOut(duration: 0.25), value: hasCompletedOnboarding)
+            .task {
+                try? await Task.sleep(for: .milliseconds(1100))
+                withAnimation(.easeInOut(duration: 0.25)) {
+                    showLaunchScreen = false
+                }
+            }
+            .onOpenURL { url in
+                guard FirebaseApp.app() != nil else { return }
+                _ = Auth.auth().canHandle(url)
+            }
             .environmentObject(authState)
             .environmentObject(appDelegate)
             .environmentObject(sessionUnlock)

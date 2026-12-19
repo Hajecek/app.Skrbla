@@ -8,7 +8,7 @@ import SwiftUI
 struct HistoryView: View {
     @EnvironmentObject private var authState: AuthState
     @EnvironmentObject private var financeStore: FinanceStore
-    @Environment(\.openAddSheet) private var openAddSheet
+    @Environment(\.colorScheme) private var colorScheme
     @State private var selectedCategory: ExpenseCategory?
     @State private var searchText = ""
 
@@ -30,11 +30,27 @@ struct HistoryView: View {
     var body: some View {
         NavigationStack {
             List {
+                Section {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Tento měsíc")
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(SkrblaTheme.muted)
+                        Text(SkrblaTheme.formatCurrency(financeStore.thisMonthSpent))
+                            .font(.system(size: 34, weight: .bold))
+                            .foregroundStyle(SkrblaTheme.text(colorScheme))
+                        Text("\(financeStore.thisMonthExpenses.count) záznamů")
+                            .font(.footnote)
+                            .foregroundStyle(SkrblaTheme.muted)
+                    }
+                    .padding(.vertical, 6)
+                    .listRowBackground(SkrblaTheme.surface(colorScheme))
+                }
+
                 if filteredGroups.isEmpty {
                     ContentUnavailableView(
                         "Žádná historie",
                         systemImage: "clock",
-                        description: Text("Zatím tu nejsou žádné výdaje.")
+                        description: Text(selectedCategory == nil ? "Zatím tu nejsou žádné výdaje." : "V téhle kategorii nic není.")
                     )
                     .listRowBackground(Color.clear)
                 } else {
@@ -46,6 +62,7 @@ struct HistoryView: View {
                                 } label: {
                                     ExpenseRowView(expense: expense)
                                 }
+                                .listRowBackground(SkrblaTheme.surface(colorScheme))
                             }
                             .onDelete { offsets in
                                 financeStore.deleteExpenses(at: offsets, in: group.items)
@@ -56,19 +73,12 @@ struct HistoryView: View {
             }
             .listStyle(.insetGrouped)
             .scrollContentBackground(.hidden)
-            .background {
-                ZStack(alignment: .top) {
-                    Color(uiColor: .systemGroupedBackground)
-                    HomeTopArchGlow()
-                        .ignoresSafeArea(edges: .top)
-                        .allowsHitTesting(false)
-                        .opacity(0.55)
-                }
-            }
+            .background(SkrblaTheme.background(colorScheme).ignoresSafeArea())
             .navigationTitle("Historie")
+            .navigationBarTitleDisplayMode(.large)
             .searchable(text: $searchText, prompt: "Hledat výdaj")
             .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
+                ToolbarItem(placement: .primaryAction) {
                     Menu {
                         Button("Všechny kategorie") { selectedCategory = nil }
                         Divider()
@@ -80,11 +90,9 @@ struct HistoryView: View {
                             }
                         }
                     } label: {
-                        Image(systemName: selectedCategory == nil ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill")
+                        Image(systemName: selectedCategory == nil ? "line.3.horizontal.decrease" : "line.3.horizontal.decrease.circle.fill")
                     }
-                }
-                ToolbarItem(placement: .topBarTrailing) {
-                    ProfileBarButton()
+                    .accessibilityLabel("Filtrovat kategorii")
                 }
             }
         }
@@ -124,7 +132,7 @@ struct ExpenseDetailView: View {
                 TextField("Částka", text: $amountText)
                     .keyboardType(.decimalPad)
                     .font(.title2.weight(.bold))
-                    .foregroundStyle(expense.kind == .income ? SkrblaTheme.primary : .primary)
+                    .foregroundStyle(expense.kind == .income ? SkrblaTheme.limeDeep : .primary)
             } header: {
                 Text("Částka")
             } footer: {

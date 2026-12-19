@@ -6,13 +6,43 @@
 import SwiftUI
 
 enum SkrblaTheme {
-    static let primary = Color(red: 0.18, green: 0.80, blue: 0.44)
-    static let primaryDeep = Color(red: 0.10, green: 0.55, blue: 0.35)
-    static let secondary = Color(red: 0.10, green: 0.74, blue: 0.72)
-    static let secondaryDeep = Color(red: 0.05, green: 0.52, blue: 0.55)
-    static let accent = Color(red: 0.98, green: 0.65, blue: 0.10)
-    static let info = Color(red: 0.18, green: 0.42, blue: 0.98)
-    static let slate = Color(red: 0.10, green: 0.14, blue: 0.20)
+    /// Barvy z lokálního webu (`assets/css/tokens.css`).
+    static let lime = Color(hex: 0xC6F21A)
+    static let limeDeep = Color(hex: 0x8FBF00)
+    static let mustard = Color(hex: 0xE0AE3A)
+    static let sky = Color(hex: 0x3E8FD6)
+    static let ink = Color(hex: 0x101714)
+    static let muted = Color(hex: 0x66756C)
+    static let fog = Color(hex: 0xE8F0E4)
+    static let fog2 = Color(hex: 0xD9E6D4)
+    static let night = Color(hex: 0x0B1210)
+    static let pine = Color(hex: 0x15231F)
+    static let ok = Color(hex: 0x1F8A4C)
+
+    static let primary = lime
+    static let primaryDeep = limeDeep
+    static let secondary = ok
+    static let secondaryDeep = Color(hex: 0x166B3B)
+    static let accent = mustard
+    static let info = sky
+    static let slate = ink
+    static let danger = Color(hex: 0xD64545)
+
+    static func background(_ scheme: ColorScheme) -> Color {
+        scheme == .dark ? night : fog
+    }
+
+    static func surface(_ scheme: ColorScheme) -> Color {
+        scheme == .dark ? pine : .white
+    }
+
+    static func text(_ scheme: ColorScheme) -> Color {
+        scheme == .dark ? .white : ink
+    }
+
+    static func positive(_ scheme: ColorScheme) -> Color {
+        scheme == .dark ? lime : limeDeep
+    }
 
     static func formatCurrency(_ value: Double) -> String {
         let formatter = NumberFormatter()
@@ -41,5 +71,17 @@ enum SkrblaTheme {
 
     static func formatSignedAmount(_ expense: Expense) -> String {
         "\(expense.kind.signedPrefix)\(formatCurrency(expense.amount))"
+    }
+}
+
+extension Color {
+    init(hex: UInt32) {
+        self.init(
+            .sRGB,
+            red: Double((hex >> 16) & 255) / 255,
+            green: Double((hex >> 8) & 255) / 255,
+            blue: Double(hex & 255) / 255,
+            opacity: 1
+        )
     }
 }

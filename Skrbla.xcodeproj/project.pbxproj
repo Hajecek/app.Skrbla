@@ -8,6 +8,7 @@
 
 /* Begin PBXBuildFile section */
 		0726DB082F5219D2000CC7F6 /* FirebaseMessaging in Frameworks */ = {isa = PBXBuildFile; productRef = 0726DB092F5219D2000CC7F6 /* FirebaseMessaging */; };
+		0726DB0B2F530001000CC7F6 /* FirebaseAuth in Frameworks */ = {isa = PBXBuildFile; productRef = 0726DB0C2F530001000CC7F6 /* FirebaseAuth */; };
 		07906B652E723CE300F865B6 /* WidgetKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 07906B642E723CE300F865B6 /* WidgetKit.framework */; };
 		07906B672E723CE300F865B6 /* SwiftUI.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 07906B662E723CE300F865B6 /* SwiftUI.framework */; };
 		07906B782E723CE500F865B6 /* SkrblaWidgetExtension.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 07906B622E723CE300F865B6 /* SkrblaWidgetExtension.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
@@ -112,6 +113,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				0726DB082F5219D2000CC7F6 /* FirebaseMessaging in Frameworks */,
+				0726DB0B2F530001000CC7F6 /* FirebaseAuth in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -196,6 +198,7 @@
 			name = Skrbla;
 			packageProductDependencies = (
 				0726DB092F5219D2000CC7F6 /* FirebaseMessaging */,
+				0726DB0C2F530001000CC7F6 /* FirebaseAuth */,
 			);
 			productName = Skrbla;
 			productReference = 071DF5492E5D9D0D00927A7B /* Skrbla.app */;
@@ -792,6 +795,11 @@
 			isa = XCSwiftPackageProductDependency;
 			package = 0726DB0A2F5219D2000CC7F6 /* XCRemoteSwiftPackageReference "firebase-ios-sdk" */;
 			productName = FirebaseMessaging;
+		};
+		0726DB0C2F530001000CC7F6 /* FirebaseAuth */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 0726DB0A2F5219D2000CC7F6 /* XCRemoteSwiftPackageReference "firebase-ios-sdk" */;
+			productName = FirebaseAuth;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

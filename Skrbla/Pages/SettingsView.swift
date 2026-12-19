@@ -24,6 +24,7 @@ private enum AppearanceMode: String, CaseIterable, Identifiable {
 struct SettingsView: View {
     @EnvironmentObject private var financeStore: FinanceStore
     @EnvironmentObject private var appDelegate: AppDelegate
+    @Environment(\.colorScheme) private var colorScheme
     @AppStorage("settings.appearance.mode") private var appearanceRaw: String = AppearanceMode.system.rawValue
     @AppStorage("settings.notifications.general") private var notificationsGeneral = true
     @State private var budgetText = ""
@@ -136,7 +137,10 @@ struct SettingsView: View {
             }
         }
         .navigationTitle("Nastavení")
-        .navigationBarTitleDisplayMode(.inline)
+        .navigationBarTitleDisplayMode(.large)
+        .tint(SkrblaTheme.limeDeep)
+        .scrollContentBackground(.hidden)
+        .background(SkrblaTheme.background(colorScheme).ignoresSafeArea())
         .onAppear {
             budgetText = String(format: "%.0f", financeStore.monthlyBudget)
             appDelegate.preparePushNotifications()

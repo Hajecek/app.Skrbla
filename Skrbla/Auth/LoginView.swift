@@ -7,130 +7,162 @@ import SwiftUI
 
 struct LoginView: View {
     @EnvironmentObject private var authState: AuthState
-    @Environment(\.colorScheme) private var colorScheme
 
     @State private var email = ""
     @State private var password = ""
     @State private var isLoading = false
     @State private var errorMessage: String?
-    @State private var appeared = false
-    @FocusState private var focusedField: AuthFieldFocus?
+    @State private var touched = false
+    @State private var showRegistration = false
+    @State private var showReset = false
 
     private var canSubmit: Bool {
         !isLoading
+            && !authState.isBusy
             && !email.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             && password.count >= 4
     }
 
     var body: some View {
         NavigationStack {
-            AuthScreenChrome(appeared: appeared) {
-                VStack(alignment: .leading, spacing: 0) {
-                    Text("Vítej zpět")
-                        .font(.system(size: 28, weight: .bold, design: .rounded))
-                        .foregroundStyle(colorScheme == .dark ? .white : SkrblaTheme.slate)
+            ScrollView {
+                VStack(spacing: 28) {
+                    SkrblaMark(size: 64)
+                        .padding(.top, 28)
 
-                    Text("Přihlas se a pokračuj v přehledu výdajů.")
-                        .font(.system(size: 15, weight: .medium, design: .rounded))
-                        .foregroundStyle(colorScheme == .dark ? .white.opacity(0.55) : SkrblaTheme.slate.opacity(0.55))
-                        .padding(.top, 6)
-                        .padding(.bottom, 28)
+                    AuthProviderButtons()
 
-                    VStack(spacing: 22) {
-                        AuthTextField(
-                            title: "E-mail",
-                            systemImage: "envelope",
-                            text: $email,
-                            focus: .email,
-                            focusedField: $focusedField,
-                            contentType: .username,
-                            keyboard: .emailAddress,
-                            submitLabel: .next
+                    SkrblaOrDivider(title: "nebo")
+
+                    VStack(spacing: 14) {
+                        HStack(spacing: 12) {
+                            Image(systemName: "envelope").foregroundStyle(.secondary)
+                            TextField("E-mail", text: $email)
+                                .textContentType(.username)
+                                .keyboardType(.emailAddress)
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled()
+                                .onChange(of: email) { _, _ in touched = true }
+                        }
+                        .skrblaField()
+
+                        SkrblaPasswordField(title: "Heslo", text: $password)
+
+                        if touched && email.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            Text("Zadej e-mail.")
+                                .font(.caption)
+                                .foregroundStyle(SkrblaTheme.danger)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+
+                        if let errorMessage {
+                            SkrblaFailureNote(message: errorMessage)
+                        }
+                        if let authError = authState.authError, !authError.isEmpty {
+                            SkrblaFailureNote(message: authError)
+                        }
+
+                        SkrblaPrimaryButton(
+                            title: "Přihlásit se",
+                            symbol: "arrow.right",
+                            busy: isLoading,
+                            enabled: canSubmit
                         ) {
-                            focusedField = .password
+                            performLogin()
                         }
 
-                        AuthTextField(
-                            title: "Heslo",
-                            systemImage: "lock",
-                            isSecure: true,
-                            text: $password,
-                            focus: .password,
-                            focusedField: $focusedField,
-                            contentType: .password,
-                            submitLabel: .go
-                        ) {
-                            if canSubmit { performLogin() }
-                        }
+                        Button("Zapomněl jsem heslo") { showReset = true }
+                            .font(.subheadline.weight(.medium))
+                            .frame(minHeight: 44)
                     }
 
-                    if let errorMessage {
-                        Text(errorMessage)
-                            .font(.system(size: 13, weight: .medium, design: .rounded))
-                            .foregroundStyle(Color(red: 0.78, green: 0.2, blue: 0.24))
-                            .padding(.top, 16)
-                            .transition(.opacity.combined(with: .move(edge: .top)))
-                    }
-
-                    AuthPrimaryButton(
-                        title: isLoading ? "Přihlašuji…" : "Přihlásit se",
-                        isLoading: isLoading,
-                        isEnabled: canSubmit
-                    ) {
-                        focusedField = nil
-                        performLogin()
-                    }
-                    .padding(.top, 28)
-
-                    VStack(spacing: 16) {
-                        NavigationLink {
-                            RegisterView()
-                        } label: {
-                            HStack(spacing: 4) {
-                                Text("Nemáš účet?")
-                                    .foregroundStyle(colorScheme == .dark ? .white.opacity(0.55) : SkrblaTheme.slate.opacity(0.55))
-                                Text("Vytvořit")
-                                    .foregroundStyle(SkrblaTheme.primaryDeep)
-                                    .fontWeight(.semibold)
-                            }
-                            .font(.system(size: 15, weight: .medium, design: .rounded))
-                        }
-
-                        Button {
-                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    VStack(spacing: 4) {
+                        Button("Vytvořit účet") { showRegistration = true }
+                            .font(.headline)
+                            .foregroundStyle(SkrblaTheme.primaryDeep)
+                            .frame(minHeight: 44)
+                        Button("Pokračovat bez přihlášení") {
                             authState.continueAsGuest()
-                        } label: {
-                            Text("Pokračovat bez přihlášení")
-                                .font(.system(size: 14, weight: .semibold, design: .rounded))
-                                .foregroundStyle(colorScheme == .dark ? SkrblaTheme.primary : SkrblaTheme.primaryDeep)
                         }
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .frame(minHeight: 44)
                     }
-                    .frame(maxWidth: .infinity)
-                    .padding(.top, 22)
-                    .padding(.bottom, 18)
+                    .padding(.bottom, 12)
                 }
+                .padding(.horizontal, 24)
+                .frame(maxWidth: 440)
+                .frame(maxWidth: .infinity)
             }
+            .skrblaBackground()
+            .scrollDismissesKeyboard(.interactively)
+            .navigationBarTitleDisplayMode(.inline)
             .toolbar(.hidden, for: .navigationBar)
-            .onAppear {
-                withAnimation(.spring(response: 0.68, dampingFraction: 0.84)) {
-                    appeared = true
-                }
+            .disabled(authState.isBusy || isLoading)
+            .sheet(isPresented: $showRegistration) {
+                RegisterView()
+                    .environmentObject(authState)
+            }
+            .sheet(isPresented: $showReset) {
+                PasswordResetView(email: email)
             }
         }
     }
 
     private func performLogin() {
+        touched = true
         isLoading = true
         errorMessage = nil
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
+        authState.authError = nil
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
             let ok = authState.logIn(email: email, password: password)
             isLoading = false
             if !ok {
                 withAnimation(.spring(response: 0.35, dampingFraction: 0.82)) {
-                    errorMessage = "Zadej e-mail a heslo (min. 4 znaky). Data jsou zatím jen lokální."
+                    errorMessage = "Zadej e-mail a heslo (min. 4 znaky)."
                 }
             }
         }
+    }
+}
+
+struct PasswordResetView: View {
+    @Environment(\.dismiss) private var dismiss
+    @State var email: String
+    @State private var sent = false
+
+    var body: some View {
+        NavigationStack {
+            VStack(alignment: .leading, spacing: 16) {
+                Text("Zadej e-mail účtu. Heslo je zatím jen v tomhle zařízení, obnovení e-mailem přijde s účtem na serveru.")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                TextField("E-mail", text: $email)
+                    .textContentType(.username)
+                    .keyboardType(.emailAddress)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .skrblaField()
+                if sent {
+                    Text("Až bude účet propojený se serverem, pošleme na tenhle e-mail odkaz. Teď se přihlas heslem, které jsi zvolil při registraci.")
+                        .font(.subheadline)
+                }
+                SkrblaPrimaryButton(title: "Pokračovat", symbol: "arrow.right", enabled: email.contains("@")) {
+                    sent = true
+                }
+                Spacer()
+            }
+            .padding(24)
+            .skrblaBackground()
+            .navigationTitle("Zapomenuté heslo")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Zavřít") { dismiss() }
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
     }
 }
 

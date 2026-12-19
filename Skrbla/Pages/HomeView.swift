@@ -12,11 +12,11 @@ struct HomeView: View {
     @EnvironmentObject private var authState: AuthState
     @EnvironmentObject private var financeStore: FinanceStore
     @Environment(\.openAddSheet) private var openAddSheet
+    @Environment(\.selectAppTab) private var selectAppTab
     @Environment(\.colorScheme) private var colorScheme
 
     @AppStorage("home.hideBalances") private var hideBalances = false
     @State private var selectedPocket: Int? = 0
-    @State private var showSearch = false
 
     private var pockets: [HomePocket] {
         [
@@ -57,42 +57,17 @@ struct HomeView: View {
             .background(pageBackground)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                // Stejný vzor jako Provikart – systémový Liquid Glass, bez .buttonStyle(.glass)
                 ToolbarItemGroup(placement: .topBarLeading) {
                     ProfileBarButton()
-
-                    Button {
-                        showSearch = true
-                    } label: {
-                        Label("Vyhledat", systemImage: "magnifyingglass")
-                            .foregroundStyle(.white)
-                    }
-                    .accessibilityLabel("Vyhledat")
                 }
 
                 ToolbarItemGroup(placement: .topBarTrailing) {
                     NavigationLink {
                         SettingsView()
                     } label: {
-                        Image(systemName: "chart.bar")
-                            .foregroundStyle(.white)
+                        Image(systemName: "gearshape")
                     }
-                    .accessibilityLabel("Statistiky")
-
-                    NavigationLink {
-                        ProfileView()
-                    } label: {
-                        Image(systemName: "creditcard")
-                            .foregroundStyle(.white)
-                    }
-                    .accessibilityLabel("Účet")
-                }
-            }
-            .toolbarColorScheme(.dark, for: .navigationBar)
-            .toolbarBackground(.visible, for: .navigationBar)
-            .sheet(isPresented: $showSearch) {
-                NavigationStack {
-                    HistoryView()
+                    .accessibilityLabel("Nastavení")
                 }
             }
         }
@@ -108,13 +83,6 @@ struct HomeView: View {
                         balancePage(pocket, index: index)
                             .containerRelativeFrame(.horizontal)
                             .id(index)
-                            .scrollTransition(.animated(.spring(response: 0.38, dampingFraction: 0.86))) { content, phase in
-                                content
-                                    .opacity(phase.isIdentity ? 1 : 0.35)
-                                    .scaleEffect(phase.isIdentity ? 1 : 0.88, anchor: .center)
-                                    .blur(radius: phase.isIdentity ? 0 : 1.2)
-                                    .offset(y: phase.isIdentity ? 0 : 6)
-                            }
                     }
                 }
                 .scrollTargetLayout()
@@ -132,7 +100,7 @@ struct HomeView: View {
                         .frame(width: index == (selectedPocket ?? 0) ? 18 : 7, height: 7)
                 }
             }
-            .animation(.spring(response: 0.34, dampingFraction: 0.78), value: selectedPocket)
+            .animation(.default, value: selectedPocket)
             .padding(.top, 18)
             .padding(.bottom, 4)
             .accessibilityElement(children: .ignore)
@@ -149,7 +117,7 @@ struct HomeView: View {
                 .contentTransition(.opacity)
 
             Text(masked(SkrblaTheme.formatCurrency(pocket.amount)))
-                .font(.system(size: 48, weight: .semibold, design: .rounded))
+                .font(.system(size: 48, weight: .semibold))
                 .foregroundStyle(.primary)
                 .minimumScaleFactor(0.5)
                 .lineLimit(1)
@@ -164,15 +132,15 @@ struct HomeView: View {
                     }
                     .buttonStyle(.plain)
                 } else if index == 1 {
-                    NavigationLink {
-                        HistoryView()
+                    Button {
+                        selectAppTab?(.history)
                     } label: {
                         accountsPill(pocket.pillTitle)
                     }
                     .buttonStyle(.plain)
                 } else {
-                    NavigationLink {
-                        SubscriptionView()
+                    Button {
+                        selectAppTab?(.subscriptions)
                     } label: {
                         accountsPill(pocket.pillTitle)
                     }
@@ -200,19 +168,13 @@ struct HomeView: View {
                 openAddSheet?()
             }
 
-            NavigationLink {
-                HistoryView()
-            } label: {
-                quickActionLabel(title: "Historie", systemImage: "arrow.left.arrow.right")
+            quickAction(title: "Historie", systemImage: "arrow.left.arrow.right") {
+                selectAppTab?(.history)
             }
-            .buttonStyle(.plain)
 
-            NavigationLink {
-                SubscriptionView()
-            } label: {
-                quickActionLabel(title: "Předplatné", systemImage: "building.columns")
+            quickAction(title: "Předplatné", systemImage: "building.columns") {
+                selectAppTab?(.subscriptions)
             }
-            .buttonStyle(.plain)
 
             NavigationLink {
                 SettingsView()
@@ -271,20 +233,14 @@ struct HomeView: View {
 
             ZStack {
                 RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .fill(
-                        LinearGradient(
-                            colors: [SkrblaTheme.primaryDeep, SkrblaTheme.secondary],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        )
-                    )
+                    .fill(SkrblaTheme.lime)
                     .frame(width: 72, height: 54)
                     .rotationEffect(.degrees(-8))
-                    .shadow(color: SkrblaTheme.primary.opacity(0.35), radius: 12, y: 6)
+                    .shadow(color: SkrblaTheme.limeDeep.opacity(0.28), radius: 12, y: 6)
 
                 Text("\(Int(financeStore.budgetProgress * 100))%")
                     .font(.caption.weight(.bold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(SkrblaTheme.ink)
             }
         }
         .padding(16)
@@ -312,7 +268,7 @@ struct HomeView: View {
                         .foregroundStyle(.secondary)
                     Button("Přidat první") { openAddSheet?() }
                         .font(.subheadline.weight(.semibold))
-                        .tint(SkrblaTheme.primary)
+                        .tint(SkrblaTheme.limeDeep)
                 }
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 28)
@@ -346,23 +302,21 @@ struct HomeView: View {
 
     private var actionChipFill: Color {
         colorScheme == .dark
-            ? Color.white.opacity(0.12)
-            : Color.black.opacity(0.06)
+            ? Color.white.opacity(0.10)
+            : SkrblaTheme.fog2
     }
 
     private var cardFill: Color {
-        colorScheme == .dark
-            ? Color(red: 0.12, green: 0.13, blue: 0.15)
-            : Color.white
+        SkrblaTheme.surface(colorScheme)
     }
 
     private var pageBackground: some View {
         ZStack {
-            (colorScheme == .dark ? Color.black : Color(uiColor: .systemGroupedBackground))
+            SkrblaTheme.background(colorScheme)
                 .ignoresSafeArea()
 
             RevolutWaveBackground()
-                .opacity(colorScheme == .dark ? 1 : 0.55)
+                .opacity(colorScheme == .dark ? 0.55 : 0.7)
                 .ignoresSafeArea()
                 .allowsHitTesting(false)
         }
@@ -401,14 +355,12 @@ private struct RevolutWaveBackground: View {
     }
 
     private func drawWaves(context: GraphicsContext, size: CGSize, time: TimeInterval) {
-        // Společné parametry pro všechny vlnky – hýbou se stejně
         let sharedPhase = time * driftSpeed
         let sharedAmplitudePulse = 0.82 + 0.18 * sin(time * 0.35)
         let sharedWidthPulse = 0.92 + 0.08 * sin(time * 0.22 + 1.1)
         let frequency = 2.15 * sharedWidthPulse
         let baseAmplitude = 26 * sharedAmplitudePulse
 
-        // Jen horní část – po quick actions (Přidat / Historie / Předplatné / Další)
         let topY: CGFloat = -40
         let bottomY = min(size.height * 0.46, 390)
         let spacing = (bottomY - topY) / CGFloat(max(waveCount - 1, 1))
@@ -520,7 +472,7 @@ struct RevolutExpenseRow: View {
 
             Text(amountText)
                 .font(.body.weight(.semibold))
-                .foregroundStyle(expense.kind == .income ? SkrblaTheme.primary : .primary)
+                .foregroundStyle(expense.kind == .income ? SkrblaTheme.limeDeep : .primary)
                 .lineLimit(1)
         }
         .contentShape(Rectangle())
@@ -528,14 +480,14 @@ struct RevolutExpenseRow: View {
 
     private var categoryTint: Color {
         switch expense.category {
-        case .food: return SkrblaTheme.primary
-        case .transport: return SkrblaTheme.info
-        case .housing: return SkrblaTheme.secondaryDeep
-        case .shopping: return SkrblaTheme.accent
-        case .entertainment: return Color.purple
-        case .health: return Color.pink
-        case .subscriptions: return SkrblaTheme.accent
-        case .other: return .gray
+        case .food: return SkrblaTheme.limeDeep
+        case .transport: return SkrblaTheme.sky
+        case .housing: return SkrblaTheme.ok
+        case .shopping: return SkrblaTheme.mustard
+        case .entertainment: return SkrblaTheme.mustard
+        case .health: return SkrblaTheme.sky
+        case .subscriptions: return SkrblaTheme.limeDeep
+        case .other: return SkrblaTheme.muted
         }
     }
 }
@@ -568,7 +520,7 @@ struct ExpenseRowView: View {
             VStack(alignment: .trailing, spacing: 2) {
                 Text(SkrblaTheme.formatSignedAmount(expense))
                     .font(.body.weight(.semibold))
-                    .foregroundStyle(expense.kind == .income ? SkrblaTheme.primary : .primary)
+                    .foregroundStyle(expense.kind == .income ? SkrblaTheme.limeDeep : .primary)
                 Text(SkrblaTheme.formatDate(expense.date, style: .short))
                     .font(.caption2)
                     .foregroundStyle(.tertiary)

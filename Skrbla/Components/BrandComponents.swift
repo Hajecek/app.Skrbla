@@ -45,7 +45,7 @@ struct UserAvatarView: View {
                     )
                 )
             Text(user?.initials ?? "S")
-                .font(.system(size: size * 0.36, weight: .bold, design: .rounded))
+                .font(.system(size: size * 0.36, weight: .bold))
                 .foregroundStyle(.white)
         }
         .frame(width: size, height: size)

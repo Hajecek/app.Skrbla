@@ -5,6 +5,7 @@
 //  Push jako Provikart: FCM token se bere až PO reálném APNS tokenu.
 //
 
+import FirebaseAuth
 import FirebaseCore
 import FirebaseMessaging
 import SwiftUI
@@ -47,6 +48,15 @@ class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDele
         }
 
         return true
+    }
+
+    func application(
+        _ app: UIApplication,
+        open url: URL,
+        options: [UIApplication.OpenURLOptionsKey: Any] = [:]
+    ) -> Bool {
+        guard FirebaseApp.app() != nil else { return false }
+        return Auth.auth().canHandle(url)
     }
 
     func preparePushNotifications(application: UIApplication = .shared) {

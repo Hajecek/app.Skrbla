@@ -8,26 +8,37 @@ import SwiftUI
 struct SubscriptionView: View {
     @EnvironmentObject private var authState: AuthState
     @EnvironmentObject private var financeStore: FinanceStore
+    @Environment(\.colorScheme) private var colorScheme
     @State private var showAdd = false
 
     var body: some View {
         NavigationStack {
             List {
                 Section {
-                    HStack {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text("Měsíční náklady")
-                                .font(.subheadline)
-                                .foregroundStyle(.secondary)
-                            Text(SkrblaTheme.formatCurrency(financeStore.monthlySubscriptionsCost))
-                                .font(.title2.weight(.bold))
+                    HStack(spacing: 14) {
+                        ZStack {
+                            Circle()
+                                .fill(SkrblaTheme.lime)
+                                .frame(width: 48, height: 48)
+                            Image(systemName: "repeat")
+                                .font(.body.weight(.bold))
+                                .foregroundStyle(SkrblaTheme.ink)
                         }
-                        Spacer()
-                        Image(systemName: "calendar.badge.clock")
-                            .font(.title2)
-                            .foregroundStyle(SkrblaTheme.accent)
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("Měsíčně")
+                                .font(.subheadline.weight(.medium))
+                                .foregroundStyle(SkrblaTheme.muted)
+                            Text(SkrblaTheme.formatCurrency(financeStore.monthlySubscriptionsCost))
+                                .font(.system(size: 28, weight: .bold))
+                                .foregroundStyle(SkrblaTheme.text(colorScheme))
+                            Text("\(financeStore.activeSubscriptions.count) aktivních")
+                                .font(.footnote)
+                                .foregroundStyle(SkrblaTheme.muted)
+                        }
+                        Spacer(minLength: 0)
                     }
-                    .padding(.vertical, 4)
+                    .padding(.vertical, 8)
+                    .listRowBackground(SkrblaTheme.surface(colorScheme))
                 }
 
                 Section("Aktivní") {
@@ -45,6 +56,7 @@ struct SubscriptionView: View {
                             } label: {
                                 SubscriptionRowView(item: item)
                             }
+                            .listRowBackground(SkrblaTheme.surface(colorScheme))
                         }
                         .onDelete { offsets in
                             let ids = offsets.map { financeStore.activeSubscriptions[$0].id }
@@ -69,16 +81,9 @@ struct SubscriptionView: View {
             }
             .listStyle(.insetGrouped)
             .scrollContentBackground(.hidden)
-            .background {
-                ZStack(alignment: .top) {
-                    Color(uiColor: .systemGroupedBackground)
-                    HomeTopArchGlow()
-                        .ignoresSafeArea(edges: .top)
-                        .allowsHitTesting(false)
-                        .opacity(0.45)
-                }
-            }
+            .background(SkrblaTheme.background(colorScheme).ignoresSafeArea())
             .navigationTitle("Předplatné")
+            .navigationBarTitleDisplayMode(.large)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
@@ -86,9 +91,7 @@ struct SubscriptionView: View {
                     } label: {
                         Image(systemName: "plus")
                     }
-                }
-                ToolbarItem(placement: .topBarTrailing) {
-                    ProfileBarButton()
+                    .accessibilityLabel("Nové předplatné")
                 }
             }
             .sheet(isPresented: $showAdd) {
@@ -106,12 +109,13 @@ struct SubscriptionRowView: View {
     var body: some View {
         HStack(spacing: 12) {
             ZStack {
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(SkrblaTheme.accent.opacity(0.18))
-                Image(systemName: "calendar")
-                    .foregroundStyle(SkrblaTheme.accent)
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(SkrblaTheme.lime.opacity(0.22))
+                Image(systemName: "repeat")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(SkrblaTheme.limeDeep)
             }
-            .frame(width: 36, height: 36)
+            .frame(width: 40, height: 40)
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(item.name)

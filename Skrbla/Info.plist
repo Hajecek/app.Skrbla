@@ -16,5 +16,16 @@
 	<array>
 		<string>com.hajecek.Skrbla</string>
 	</array>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>com.hajecek.Skrbla.auth</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>app-1-98603037140-ios-483a568a019c5396f42641</string>
+			</array>
+		</dict>
+	</array>
 </dict>
 </plist>

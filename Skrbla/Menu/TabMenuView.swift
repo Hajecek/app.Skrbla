@@ -5,16 +5,19 @@
 
 import SwiftUI
 
-enum Tabs: Hashable {
+enum AppTab: Hashable {
     case home
     case history
-    case add
     case subscriptions
-    case profile
+    case add
 }
 
 private struct OpenAddSheetKey: EnvironmentKey {
     static let defaultValue: (() -> Void)? = nil
+}
+
+private struct SelectAppTabKey: EnvironmentKey {
+    static let defaultValue: ((AppTab) -> Void)? = nil
 }
 
 extension EnvironmentValues {
@@ -22,56 +25,66 @@ extension EnvironmentValues {
         get { self[OpenAddSheetKey.self] }
         set { self[OpenAddSheetKey.self] = newValue }
     }
+
+    var selectAppTab: ((AppTab) -> Void)? {
+        get { self[SelectAppTabKey.self] }
+        set { self[SelectAppTabKey.self] = newValue }
+    }
 }
 
 struct TabMenuView: View {
-    @EnvironmentObject private var authState: AuthState
-    @EnvironmentObject private var financeStore: FinanceStore
-    @State private var selectedTab: Tabs = .home
-    @State private var showManualAdd = false
+    @State private var selectedTab: AppTab = .home
+    @State private var lastContentTab: AppTab = .home
+    @State private var addSession = 0
 
     var body: some View {
         TabView(selection: $selectedTab) {
             Tab("Domů", systemImage: "house", value: .home) {
                 HomeView()
-                    .environment(\.openAddSheet, { showManualAdd = true })
             }
 
             Tab("Historie", systemImage: "clock", value: .history) {
                 HistoryView()
-                    .environment(\.openAddSheet, { showManualAdd = true })
+            }
+
+            Tab("Předplatné", systemImage: "repeat", value: .subscriptions) {
+                SubscriptionView()
             }
 
             Tab("Přidat", systemImage: "plus", value: .add, role: .search) {
-                Color.clear
+                ManualExpenseFlowView(isPresented: closeAdd)
+                    .id(addSession)
             }
-
-            Tab("Předplatné", systemImage: "calendar", value: .subscriptions) {
-                SubscriptionView()
-                    .environment(\.openAddSheet, { showManualAdd = true })
+        }
+        .tint(SkrblaTheme.limeDeep)
+        .tabBarMinimizeBehavior(.onScrollDown)
+        .environment(\.openAddSheet, { selectedTab = .add })
+        .environment(\.selectAppTab, { tab in
+            selectedTab = tab
+        })
+        .onChange(of: selectedTab) { oldValue, newValue in
+            if newValue == .add, oldValue != .add {
+                addSession += 1
+            } else if newValue != .add {
+                lastContentTab = newValue
             }
+        }
+    }
 
-            Tab("Profil", systemImage: "person", value: .profile) {
-                NavigationStack {
-                    ProfileView()
+    private var closeAdd: Binding<Bool> {
+        Binding(
+            get: { selectedTab == .add },
+            set: { isShown in
+                if !isShown {
+                    selectedTab = lastContentTab
                 }
             }
-        }
-        .tint(SkrblaTheme.primary)
-        .onChange(of: selectedTab) { oldValue, newValue in
-            if newValue == .add {
-                showManualAdd = true
-                selectedTab = oldValue
-            }
-        }
-        .fullScreenCover(isPresented: $showManualAdd) {
-            ManualExpenseFlowView(isPresented: $showManualAdd)
-                .environmentObject(financeStore)
-        }
+        )
     }
 }
 
 #Preview {
     TabMenuView()
         .environmentObject(AuthState())
+        .environmentObject(FinanceStore.shared)
 }

@@ -85,7 +85,7 @@ struct ProfileView: View {
                     .foregroundStyle(.white.opacity(0.78))
 
                 Text(authState.currentUser?.displayName ?? "Uživatel")
-                    .font(.system(size: 30, weight: .bold, design: .rounded))
+                    .font(.system(size: 30, weight: .bold))
                     .foregroundStyle(.white)
                     .multilineTextAlignment(.center)
                     .lineLimit(2)
