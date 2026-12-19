@@ -34,6 +34,7 @@ struct AssistantView: View {
     @State private var greetingTop: CGFloat = 0
     private static let space = "assistant"
 
+    @State private var isShowingInfo = false
     @State private var isAsleep = false
     @State private var mascotTaps = 0
     /// Po jaké době bez psaní bot usne.
@@ -112,6 +113,9 @@ struct AssistantView: View {
             // Na pozadí mikrofon neběží, nahrávka počká v náhledu.
             if phase == .background { recorder.stop() }
         }
+        .sheet(isPresented: $isShowingInfo) {
+            AssistantInfoView { send($0) }
+        }
         .sensoryFeedback(trigger: recorder.phase) { _, phase in
             switch phase {
             case .holding: .impact(weight: .medium)
@@ -128,18 +132,27 @@ struct AssistantView: View {
             GlassIconButton(systemImage: "xmark", label: "Zavřít", action: onClose)
             Spacer()
             // Když je maskot velký, drží mu tu místo koule.
-            AssistantOrb()
-                .opacity(isMascotCompact ? 0 : 1)
-                .animation(.smooth(duration: 0.3), value: isMascotCompact)
+            Button(action: showInfo) {
+                AssistantOrb()
+                    .opacity(isMascotCompact ? 0 : 1)
+                    .animation(.smooth(duration: 0.3), value: isMascotCompact)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Circle())
+            }
+            .buttonStyle(SkrblaPressStyle())
+            .padding(.trailing, -2)
+            .accessibilityLabel("Co SAI umí")
         }
-        .overlay {
-            Text("Skrbla")
-                .font(.system(size: 16, weight: .medium))
-                .accessibilityAddTraits(.isHeader)
-        }
+        .overlay { AssistantTitle() }
         .padding(.horizontal, HomeHeader.margin)
         .padding(.bottom, 4)
         .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(Self.space)).maxY } action: { headerBottom = $0 }
+    }
+
+    private func showInfo() {
+        isFocused = false
+        recorder.stop()
+        isShowingInfo = true
     }
 
     // MARK: - Maskot
@@ -153,7 +166,11 @@ struct AssistantView: View {
             // Kousek pod středem volného místa, nahoře potřebuje prostor na výskok.
             : CGPoint(x: viewport.width / 2, y: headerBottom + free * 0.52)
 
-        return MascotView(mood: isThinking ? .thinking : isAsleep ? .asleep : .calm) { mascotTaps += 1 }
+        return MascotView(mood: isThinking ? .thinking : isAsleep ? .asleep : .calm) {
+            mascotTaps += 1
+            // V hlavičce maskot zakrývá tlačítko s nápovědou.
+            if isMascotCompact { showInfo() }
+        }
             .frame(width: MascotView.canvas, height: MascotView.canvas)
             .scaleEffect(isMascotCompact ? 44 / MascotView.size : large)
             .position(center)
@@ -249,7 +266,7 @@ struct AssistantView: View {
                 .foregroundStyle(.secondary)
                 .symbolEffect(.variableColor.iterative, isActive: !reduceMotion)
                 .frame(height: 20)
-                .accessibilityLabel("Skrbla přemýšlí")
+                .accessibilityLabel("SAI přemýšlí")
         case .answer(let text):
             Text(text)
                 .font(.system(size: 17))
@@ -483,7 +500,7 @@ private struct Emerging: ViewModifier {
 }
 
 /// Koule s přechodem od krémové po petrolejovou, dole se rozplývá.
-private struct AssistantOrb: View {
+struct AssistantOrb: View {
     private let gradient = LinearGradient(
         stops: [
             .init(color: Color(hex: 0xFFF3D3), location: 0),

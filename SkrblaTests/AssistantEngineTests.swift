@@ -63,4 +63,10 @@ struct AssistantEngineTests {
         }
         #expect(answer("Jaké bude počasí?") == AssistantEngine.fallback)
     }
+
+    @Test func everyHelpTopicHasAnswer() {
+        for topic in AssistantTopic.all {
+            #expect(engine.answer(to: topic.question) != AssistantEngine.fallback, "\(topic.title)")
+        }
+    }
 }

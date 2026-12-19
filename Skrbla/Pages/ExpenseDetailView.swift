@@ -474,7 +474,7 @@ private struct RelatedExpensesPanel: View {
 
 // MARK: - Vzhled
 
-private enum PanelStyle {
+enum PanelStyle {
     static func background(_ scheme: ColorScheme) -> Color {
         scheme == .dark ? Color(hex: 0x141414) : SkrblaTheme.background(scheme)
     }
