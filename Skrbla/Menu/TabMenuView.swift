@@ -128,6 +128,8 @@ struct TabMenuView: View {
         }
         .animation(.smooth(duration: addingKind == nil ? 0.42 : 0.55), value: addingKind)
         .sensoryFeedback(.impact(weight: .light), trigger: addingKind) { _, new in new != nil }
+        // Vstup do SAI je cítit v ruce, ať se otevře stažením nebo z nabídky.
+        .sensoryFeedback(.impact(weight: .heavy, intensity: 0.9), trigger: overlay) { _, new in new == .assistant }
     }
 
     private func overlayTransition(_ overlay: HomeOverlay) -> AnyTransition {
