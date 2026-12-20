@@ -85,14 +85,6 @@ final class FinanceStore: ObservableObject {
         Array(expenses.sorted { $0.date > $1.date }.prefix(8))
     }
 
-    func expensesGroupedByDay() -> [(date: Date, items: [Expense])] {
-        let cal = Calendar.current
-        let grouped = Dictionary(grouping: expenses) { cal.startOfDay(for: $0.date) }
-        return grouped
-            .map { (date: $0.key, items: $0.value.sorted { $0.date > $1.date }) }
-            .sorted { $0.date > $1.date }
-    }
-
     // MARK: - Mutations
 
     func addExpense(_ expense: Expense) {
@@ -106,11 +98,6 @@ final class FinanceStore: ObservableObject {
 
     func deleteExpense(id: UUID) {
         expenses.removeAll { $0.id == id }
-    }
-
-    func deleteExpenses(at offsets: IndexSet, in list: [Expense]) {
-        let ids = offsets.map { list[$0].id }
-        expenses.removeAll { ids.contains($0.id) }
     }
 
     func addSubscription(_ item: SubscriptionItem) {

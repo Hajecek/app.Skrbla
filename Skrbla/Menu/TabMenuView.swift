@@ -171,7 +171,7 @@ struct TabMenuView: View {
             } label: { Label(AppTab.home.title, systemImage: AppTab.home.systemImage) }
 
             Tab(value: AppTab.history) {
-                HistoryView()
+                NavigationStack { TransactionsView(isTab: true) }
             } label: { Label(AppTab.history.title, systemImage: AppTab.history.systemImage) }
 
             Tab(value: AppTab.add) {

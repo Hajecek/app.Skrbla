@@ -80,13 +80,6 @@ enum SkrblaTheme {
         return formatter.string(from: date)
     }
 
-    static func formatDayHeader(_ date: Date) -> String {
-        let cal = Calendar.current
-        if cal.isDateInToday(date) { return "Dnes" }
-        if cal.isDateInYesterday(date) { return "Včera" }
-        return formatDate(date, style: .full)
-    }
-
     static func formatSignedAmount(_ expense: Expense) -> String {
         "\(expense.kind.signedPrefix)\(formatCurrency(expense.amount))"
     }

@@ -65,6 +65,9 @@ private enum TransactionFormat {
 }
 
 struct TransactionsView: View {
+    /// Kořen záložky Historie: bez šipky zpět a se spodní lištou.
+    var isTab = false
+
     @EnvironmentObject private var financeStore: FinanceStore
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.dismiss) private var dismiss
@@ -136,6 +139,7 @@ struct TransactionsView: View {
                 scroll.slide = slide
                 if slide < 8 { scroll.currentID = nil }
             }
+            .collapsesTabBar(isTab)
             .scrollDismissesKeyboard(.immediately)
             .scrollEdgeEffectStyle(.soft, for: .top)
             .safeAreaBar(edge: .top) {
@@ -147,7 +151,7 @@ struct TransactionsView: View {
                     isAmountHidden: hideBalances,
                     searchText: $searchText,
                     selectedCategory: $selectedCategory,
-                    onBack: { dismiss() },
+                    onBack: isTab ? nil : { dismiss() },
                     onSelectMonth: { month in
                         guard let day = days.first(where: { $0.date < month.end }) else { return }
                         withAnimation(.smooth(duration: 0.45)) { proxy.scrollTo(day.id, anchor: .top) }
@@ -162,7 +166,7 @@ struct TransactionsView: View {
         }
         .background(SkrblaTheme.background(colorScheme).ignoresSafeArea())
         .toolbarVisibility(.hidden, for: .navigationBar)
-        .toolbarVisibility(.hidden, for: .tabBar)
+        .toolbarVisibility(isTab ? .automatic : .hidden, for: .tabBar)
     }
 
     /// Měsíce, ve kterých něco je, od nejstaršího.
@@ -194,7 +198,7 @@ private struct TransactionsHeader: View {
     let isAmountHidden: Bool
     @Binding var searchText: String
     @Binding var selectedCategory: ExpenseCategory?
-    let onBack: () -> Void
+    let onBack: (() -> Void)?
     let onSelectMonth: (TransactionMonth) -> Void
 
     /// Transakce pod hlavičkou a zůstatek hned po ní.
@@ -215,10 +219,12 @@ private struct TransactionsHeader: View {
         let currentMonth = months.last { $0.start <= (current?.expense.date ?? .distantFuture) }?.id
 
         VStack(alignment: .leading, spacing: 0) {
-            GlassIconButton(systemImage: "arrow.left", label: "Zpět", action: onBack)
+            if let onBack {
+                GlassIconButton(systemImage: "arrow.left", label: "Zpět", action: onBack)
+            }
 
             RollingAmount(amount: balance, isHidden: isAmountHidden)
-                .padding(.top, 14)
+                .padding(.top, onBack == nil ? 4 : 14)
 
             Text(current.map { TransactionFormat.moment.string(from: $0.expense.date) } ?? "Aktuální zůstatek")
                 .font(.footnote)

@@ -88,6 +88,7 @@ private struct CardBackground: ViewModifier {
 
 private struct TabBarCollapse: ViewModifier {
     @Environment(\.setTabBarCollapsed) private var setCollapsed
+    let isEnabled: Bool
     @State private var isDragging = false
 
     func body(content: Content) -> some View {
@@ -98,6 +99,7 @@ private struct TabBarCollapse: ViewModifier {
             .onScrollGeometryChange(for: CGFloat.self) { geometry in
                 geometry.contentOffset.y + geometry.contentInsets.top
             } action: { old, new in
+                guard isEnabled else { return }
                 if new < 12 {
                     setCollapsed?(false)
                 } else if isDragging {
@@ -111,8 +113,8 @@ private struct TabBarCollapse: ViewModifier {
 
 extension View {
     /// Při scrollování dolů zmenší spodní lištu, při scrollování nahoru ji vrátí.
-    func collapsesTabBar() -> some View {
-        modifier(TabBarCollapse())
+    func collapsesTabBar(_ isEnabled: Bool = true) -> some View {
+        modifier(TabBarCollapse(isEnabled: isEnabled))
     }
 
     func homeCard(translucent: Bool = false) -> some View {
