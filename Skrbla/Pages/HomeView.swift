@@ -356,7 +356,21 @@ struct HomeView: View {
 
     private var transactionsCard: some View {
         VStack(spacing: 0) {
-            if financeStore.recentExpenses.isEmpty {
+            if financeStore.recentExpenses.isEmpty, !financeStore.expenses.isEmpty {
+                VStack(spacing: 6) {
+                    Text("Všechny transakce jsou skryté")
+                        .font(.body.weight(.medium))
+                    Text("V Historii je najdeš a vrátíš na Domů.")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                    Button("Zobrazit vše") { isShowingTransactions = true }
+                        .font(.body.weight(.medium))
+                        .buttonStyle(.plain)
+                        .padding(.top, 14)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 28)
+            } else if financeStore.recentExpenses.isEmpty {
                 VStack(spacing: 6) {
                     Text("Zatím žádné transakce")
                         .font(.body.weight(.medium))
@@ -379,6 +393,7 @@ struct HomeView: View {
                             .padding(16)
                     }
                     .buttonStyle(ExpenseRowPressStyle())
+                    .expenseRowActions(expense, isAmountHidden: hideBalances) { openExpense?(expense) }
                     .revealsOnUnlock(5 + index, distance: 28)
                 }
 

@@ -168,17 +168,7 @@ struct ExpenseDetailView: View {
 
     /// Záře v barvě kategorie, která při scrollování zhasne.
     private var backdrop: some View {
-        let color = expense.category.color
-        return RadialGradient(
-            stops: [
-                .init(color: color.mix(with: .white, by: 0.45).opacity(0.5), location: 0),
-                .init(color: color.opacity(0.32), location: 0.45),
-                .init(color: color.opacity(0), location: 1)
-            ],
-            center: UnitPoint(x: 0.6, y: 0),
-            startRadius: 0,
-            endRadius: 330
-        )
+        CategoryGlow(color: expense.category.color)
         .opacity(1 - min(1, max(0, scrollOffset / 200)))
         .animation(.smooth, value: expense.category)
         .ignoresSafeArea()
@@ -473,6 +463,25 @@ private struct RelatedExpensesPanel: View {
 }
 
 // MARK: - Vzhled
+
+/// Barevná záře kategorie v horní části detailu i jeho náhledu po podržení.
+struct CategoryGlow: View {
+    let color: Color
+    var radius: CGFloat = 330
+
+    var body: some View {
+        RadialGradient(
+            stops: [
+                .init(color: color.mix(with: .white, by: 0.45).opacity(0.5), location: 0),
+                .init(color: color.opacity(0.32), location: 0.45),
+                .init(color: color.opacity(0), location: 1)
+            ],
+            center: UnitPoint(x: 0.6, y: 0),
+            startRadius: 0,
+            endRadius: radius
+        )
+    }
+}
 
 enum PanelStyle {
     static func background(_ scheme: ColorScheme) -> Color {

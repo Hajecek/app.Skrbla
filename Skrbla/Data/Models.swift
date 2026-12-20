@@ -70,6 +70,8 @@ struct Expense: Identifiable, Codable, Equatable {
     var kind: ExpenseKind
     var date: Date
     var isExcludedFromAnalytics: Bool
+    /// Nezobrazuje se v posledních transakcích na Domů. V Historii i v součtech zůstává.
+    var isHiddenFromHome: Bool
 
     init(
         id: UUID = UUID(),
@@ -79,7 +81,8 @@ struct Expense: Identifiable, Codable, Equatable {
         category: ExpenseCategory = .other,
         kind: ExpenseKind = .expense,
         date: Date = Date(),
-        isExcludedFromAnalytics: Bool = false
+        isExcludedFromAnalytics: Bool = false,
+        isHiddenFromHome: Bool = false
     ) {
         self.id = id
         self.title = title
@@ -89,6 +92,7 @@ struct Expense: Identifiable, Codable, Equatable {
         self.kind = kind
         self.date = date
         self.isExcludedFromAnalytics = isExcludedFromAnalytics
+        self.isHiddenFromHome = isHiddenFromHome
     }
 
     init(from decoder: Decoder) throws {
@@ -101,6 +105,7 @@ struct Expense: Identifiable, Codable, Equatable {
         kind = try container.decodeIfPresent(ExpenseKind.self, forKey: .kind) ?? .expense
         date = try container.decode(Date.self, forKey: .date)
         isExcludedFromAnalytics = try container.decodeIfPresent(Bool.self, forKey: .isExcludedFromAnalytics) ?? false
+        isHiddenFromHome = try container.decodeIfPresent(Bool.self, forKey: .isHiddenFromHome) ?? false
     }
 }
 

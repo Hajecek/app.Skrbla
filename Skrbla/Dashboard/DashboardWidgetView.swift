@@ -343,7 +343,7 @@ struct DashboardWidgetView: View {
     }
 
     private var recent: some View {
-        let entries = finance.expenses.sorted { $0.date > $1.date }
+        let entries = finance.expenses.filter { !$0.isHiddenFromHome }.sorted { $0.date > $1.date }
         return expenseList(
             widget.kind.title, Array(entries.prefix(size == .large ? 6 : 3)), emptyText: "Zatím žádné transakce"
         )
@@ -708,6 +708,7 @@ private struct DashboardExpenseButton: View {
                 .padding(16)
         }
         .buttonStyle(ExpenseRowPressStyle())
+        .expenseRowActions(expense, isAmountHidden: isHidden) { openExpense?(expense) }
     }
 }
 

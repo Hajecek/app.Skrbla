@@ -65,9 +65,30 @@ struct TabMenuView: View {
     @State private var isSearchFieldActive = false
     @State private var screen = ScreenMetrics()
     @EnvironmentObject private var authState: AuthState
+    @EnvironmentObject private var financeStore: FinanceStore
+    @State private var expenseSwipe = ExpenseSwipeState()
+    /// Naposledy smazaná transakce a její místo, dokud jde smazání vrátit.
+    @State private var deleted: (expense: Expense, index: Int)?
     @State private var isTabBarCollapsed = false
 
+    // Rozdělené, jinak to překladač nestihne zkontrolovat.
     var body: some View {
+        decorated(withActions(stack))
+    }
+
+    private func withActions(_ content: some View) -> some View {
+        content
+            .environment(\.openAddSheet, { addingKind = $0 })
+            .environment(\.selectAppTab, { selectedTab = $0 })
+            .environment(\.openExpense, { openedExpense = $0 })
+            .environment(\.deleteExpense, deleteExpense)
+            .environment(\.expenseSwipe, expenseSwipe)
+            .sensoryFeedback(.success, trigger: deletedID) { _, new in new != nil }
+    }
+
+    private var deletedID: Expense.ID? { deleted?.expense.id }
+
+    private var stack: some View {
         ZStack {
             tabs
                 .modifier(OverlayBackdrop(
@@ -77,6 +98,11 @@ struct TabMenuView: View {
                 ))
                 .animation(.homeOverlay, value: overlay)
                 .allowsHitTesting(overlay == nil)
+
+            // Samostatná vrstva: v překryvu `TabView` by klepnutí propadlo do seznamu pod ní.
+            deletedToast
+                .frame(maxHeight: .infinity, alignment: .bottom)
+                .zIndex(0.8)
 
             if overlay == .assistant, !reduceMotion {
                 AssistantHaze(height: screen.size.height)
@@ -101,9 +127,10 @@ struct TabMenuView: View {
                     .zIndex(2)
             }
         }
-        .environment(\.openAddSheet, { addingKind = $0 })
-        .environment(\.selectAppTab, { selectedTab = $0 })
-        .environment(\.openExpense, { openedExpense = $0 })
+    }
+
+    private func decorated(_ content: some View) -> some View {
+        content
         .environment(\.openHomeOverlay, {
             isSearchBackdrop = $0 == .search
             overlay = $0
@@ -130,6 +157,41 @@ struct TabMenuView: View {
         .sensoryFeedback(.impact(weight: .light), trigger: addingKind) { _, new in new != nil }
         // Vstup do SAI je cítit v ruce, ať se otevře stažením nebo z nabídky.
         .sensoryFeedback(.impact(weight: .heavy, intensity: 0.9), trigger: overlay) { _, new in new == .assistant }
+    }
+
+    // MARK: - Smazání
+
+    @ViewBuilder
+    private var deletedToast: some View {
+        if let deleted, overlay == nil {
+            DeletedExpenseToast(expense: deleted.expense, onUndo: undoDelete)
+                .padding(.horizontal, 20)
+                // Nad spodní lištou, i když je zrovna v plné velikosti.
+                .padding(.bottom, 76)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+                .id(deleted.expense.id)
+                .task {
+                    try? await Task.sleep(for: .seconds(5))
+                    guard !Task.isCancelled else { return }
+                    withAnimation(.smooth(duration: 0.3)) { self.deleted = nil }
+                }
+        }
+    }
+
+    private func deleteExpense(_ expense: Expense) {
+        guard let index = financeStore.expenses.firstIndex(where: { $0.id == expense.id }) else { return }
+        withAnimation(.smooth(duration: 0.35)) {
+            financeStore.deleteExpense(id: expense.id)
+            deleted = (expense, index)
+        }
+    }
+
+    private func undoDelete() {
+        guard let deleted else { return }
+        withAnimation(.smooth(duration: 0.35)) {
+            financeStore.restoreExpense(deleted.expense, at: deleted.index)
+            self.deleted = nil
+        }
     }
 
     private func overlayTransition(_ overlay: HomeOverlay) -> AnyTransition {

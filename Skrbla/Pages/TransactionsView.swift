@@ -506,6 +506,7 @@ private struct TransactionDaySection: View {
                             .padding(.vertical, 12)
                     }
                     .buttonStyle(ExpenseRowPressStyle())
+                    .expenseRowActions(expense, isAmountHidden: isAmountHidden) { onOpen(expense) }
                     .onGeometryChange(for: Bool.self) { [line = scroll.headerBottom + 6] proxy in
                         let frame = proxy.frame(in: .global)
                         return frame.minY <= line && frame.maxY > line

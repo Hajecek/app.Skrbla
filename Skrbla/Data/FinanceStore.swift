@@ -81,8 +81,9 @@ final class FinanceStore: ObservableObject {
         max(monthlyBudget - thisMonthSpent, 0)
     }
 
+    /// Poslední transakce pro Domů, bez těch, které uživatel z Domů skryl.
     var recentExpenses: [Expense] {
-        Array(expenses.sorted { $0.date > $1.date }.prefix(8))
+        Array(expenses.filter { !$0.isHiddenFromHome }.sorted { $0.date > $1.date }.prefix(8))
     }
 
     // MARK: - Mutations
@@ -98,6 +99,17 @@ final class FinanceStore: ObservableObject {
 
     func deleteExpense(id: UUID) {
         expenses.removeAll { $0.id == id }
+    }
+
+    /// Vrátí smazanou transakci na její původní místo.
+    func restoreExpense(_ expense: Expense, at index: Int) {
+        guard !expenses.contains(where: { $0.id == expense.id }) else { return }
+        expenses.insert(expense, at: min(index, expenses.count))
+    }
+
+    func setHiddenFromHome(_ isHidden: Bool, id: UUID) {
+        guard let index = expenses.firstIndex(where: { $0.id == id }) else { return }
+        expenses[index].isHiddenFromHome = isHidden
     }
 
     func addSubscription(_ item: SubscriptionItem) {

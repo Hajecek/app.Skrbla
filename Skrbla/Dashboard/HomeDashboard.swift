@@ -20,6 +20,7 @@ struct HomeDashboard<Block: View>: View {
     @StateObject private var source: DashboardFinanceSource
     @Environment(\.sessionUnlocked) private var sessionUnlocked
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.expenseSwipe) private var expenseSwipe
 
     @State private var lift: Lift?
     @State private var tracker = DragTracker()
@@ -117,6 +118,8 @@ struct HomeDashboard<Block: View>: View {
             .gesture(DashboardLongPress(
                 // Při úpravách stačí krátké podržení, tah hned od začátku dál posouvá stránku.
                 duration: isEditing ? 0.15 : 0.45,
+                // Na řádku transakce patří podržení jejímu náhledu. Při úpravách řádky nic nedělají.
+                canBegin: { isEditing || !(expenseSwipe?.containsRow(at: $0) ?? false) },
                 onBegan: { begin(item, at: $0) },
                 onMoved: { finger in
                     tracker.finger = finger
@@ -358,12 +361,20 @@ extension View {
 /// a po podržení zruší stisk tlačítka pod prstem.
 private struct DashboardLongPress: UIGestureRecognizerRepresentable {
     let duration: TimeInterval
+    let canBegin: (CGPoint) -> Bool
     let onBegan: (CGPoint) -> Void
     let onMoved: (CGPoint) -> Void
     let onEnded: () -> Void
 
     /// Tlačítka karty čekají, jestli z doteku nebude podržení. Posunu stránky se to netýká.
     final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        var canBegin: (CGPoint) -> Bool = { _ in true }
+
+        func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
+            // SwiftUI `.global` odpovídá souřadnicím okna.
+            canBegin(recognizer.location(in: nil))
+        }
+
         func gestureRecognizer(
             _ recognizer: UIGestureRecognizer, shouldBeRequiredToFailBy other: UIGestureRecognizer
         ) -> Bool {
@@ -376,11 +387,13 @@ private struct DashboardLongPress: UIGestureRecognizerRepresentable {
     func makeUIGestureRecognizer(context: Context) -> UILongPressGestureRecognizer {
         let recognizer = UILongPressGestureRecognizer()
         recognizer.delegate = context.coordinator
+        context.coordinator.canBegin = canBegin
         recognizer.minimumPressDuration = duration
         return recognizer
     }
 
     func updateUIGestureRecognizer(_ recognizer: UILongPressGestureRecognizer, context: Context) {
+        context.coordinator.canBegin = canBegin
         if recognizer.state == .possible { recognizer.minimumPressDuration = duration }
     }
 
