@@ -128,6 +128,25 @@ struct SettingsView: View {
                 Text("Smaže výdaje a předplatná uložená v zařízení. SQL backend zatím není.")
             }
 
+            #if DEBUG
+            Section {
+                Button("Naplnit testovacími daty") {
+                    financeStore.fillWithTestData()
+                    testDataChanged()
+                }
+                Button("Smazat testovací data", role: .destructive) {
+                    financeStore.removeTestData()
+                    testDataChanged()
+                }
+                .disabled(testDataCount == 0)
+                LabeledContent("Testovacích záznamů", value: "\(testDataCount)")
+            } header: {
+                Text("Vývoj")
+            } footer: {
+                Text("Vlastní záznamy zůstanou. Další naplnění nahradí předchozí testovací sadu. V ostré verzi tahle sekce není.")
+            }
+            #endif
+
             Section {
                 LabeledContent("Aplikace", value: "Skrbla")
                 LabeledContent("Úložiště", value: "Lokální (UserDefaults)")
@@ -154,6 +173,18 @@ struct SettingsView: View {
             Text("Tato akce nejde vrátit.")
         }
     }
+
+    #if DEBUG
+    private var testDataCount: Int {
+        financeStore.expenses.count { TestData.isTest($0.id) }
+            + financeStore.subscriptions.count { TestData.isTest($0.id) }
+    }
+
+    private func testDataChanged() {
+        budgetText = String(format: "%.0f", financeStore.monthlyBudget)
+        UINotificationFeedbackGenerator().notificationOccurred(.success)
+    }
+    #endif
 }
 
 #Preview {
