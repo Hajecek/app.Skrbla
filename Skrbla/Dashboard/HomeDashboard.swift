@@ -63,7 +63,9 @@ struct HomeDashboard<Block: View>: View {
             }
 
             addPill
-                .padding(.vertical, 16)
+                .padding(.top, 8)
+                // Odstup od spodní lišty, i když je zrovna v plné velikosti.
+                .padding(.bottom, 28)
         }
         .sheet(isPresented: $isShowingCatalog) {
             DashboardCatalogView(finance: source.finance, isHidden: hideBalances, onAdd: add)
@@ -77,6 +79,7 @@ struct HomeDashboard<Block: View>: View {
         .sensoryFeedback(.impact(weight: .light), trigger: lift?.id) { _, id in id != nil }
         .sensoryFeedback(.selection, trigger: store.items.map(\.id))
         .sensoryFeedback(.success, trigger: addedCount)
+        .sensoryFeedback(.impact(weight: .medium), trigger: isShowingCatalog) { _, isShowing in isShowing }
         .onChange(of: isEditing) { _, isEditing in if !isEditing { drop() } }
         .onChange(of: sessionUnlocked) { _, isUnlocked in if !isUnlocked { isEditing = false } }
         .onDisappear { drop() }
