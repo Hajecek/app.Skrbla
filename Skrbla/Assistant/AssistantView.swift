@@ -5,7 +5,9 @@
 //  Chat s asistentem. Otevírá se stažením domovské obrazovky dolů.
 //
 
+import BorderBeamKit
 import SwiftUI
+import VoiceGlowKit
 
 struct AssistantView: View {
     let onClose: () -> Void
@@ -382,11 +384,37 @@ struct AssistantView: View {
         }
         // Při držení se lišta sama nafoukne a rozsvítí pod prstem.
         .glassEffect(.regular.interactive(), in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+        // Záře pod polem stoupá s hlasem, dokud se nahrává.
+        .voiceGlow(
+            type: .mobile,
+            levelProvider: { recorder.inputLevel },
+            active: recorder.isRecording,
+            cornerRadius: 24,
+            options: Self.glowOptions
+        )
+        // Paprsek obíhá okraj, dokud v poli čeká napsaná zpráva.
+        .borderBeam(
+            theme: .auto,
+            active: !isVoiceActive && !question.isEmpty,
+            borderRadius: 24
+        )
         .overlay(alignment: .topTrailing) {
             VoiceLockBubble(isShown: recorder.phase == .locked) { recorder.stop() }
                 .offset(y: -64)
         }
     }
+
+    /// Barvy aplikace místo duhy. Širší a vyšší než výchozí, aby byla v nízkém poli vidět i v tichu.
+    private static let glowOptions: VoiceGlowOptions = {
+        var options = VoiceGlowOptions()
+        options.colors = ["8B3FD9", "3E8FD6", "1FB58A", "C6F21A", "1FB58A", "3E8FD6", "8B3FD9"]
+            .compactMap(VoiceGlowColor.init(hex:))
+        options.hueRange = 0
+        options.idle = 0.55
+        options.sensitivity = 5
+        options.brightness = 1.45
+        return options
+    }()
 
     private var showsSend: Bool {
         switch recorder.phase {

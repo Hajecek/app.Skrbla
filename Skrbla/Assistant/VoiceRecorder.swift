@@ -5,6 +5,7 @@
 //  Nahrávání hlasovky do chatu: zvuk, hlasitost pro vlnu, přepis a přehrání.
 //
 
+import Accelerate
 import AVFoundation
 import Speech
 
@@ -36,6 +37,9 @@ final class VoiceRecorder: ObservableObject {
     var onError: (String) -> Void = { _ in }
 
     var isRecording: Bool { phase == .holding || phase == .locked }
+
+    /// Okamžitá hlasitost mikrofonu pro záři kolem pole, surové RMS. Mimo nahrávání nula.
+    var inputLevel: Double { isRecording ? capture?.level ?? 0 : 0 }
 
     private var capture: AudioCapture?
     private var player: AVAudioPlayer?
@@ -228,6 +232,10 @@ private final class AudioCapture: @unchecked Sendable {
     private let lock = NSLock()
     private var transcript = ""
     private var isTranscribed = false
+    private var rms: Float = 0
+
+    /// Hlasitost posledního kousku zvuku.
+    var level: Double { Double(lock.withLock { rms }) }
 
     func start(onEvent: @escaping (Event) -> Void) {
         queue.async { [self] in
@@ -252,6 +260,11 @@ private final class AudioCapture: @unchecked Sendable {
 
                 input.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in
                     try? file.write(from: buffer)
+                    if let channel = buffer.floatChannelData?[0] {
+                        var value: Float = 0
+                        vDSP_rmsqv(channel, buffer.stride, &value, vDSP_Length(buffer.frameLength))
+                        self.lock.withLock { self.rms = value }
+                    }
                     request.append(buffer)
                     meter.process(buffer) { onEvent(.level($0)) }
                 }
@@ -287,6 +300,7 @@ private final class AudioCapture: @unchecked Sendable {
         isStopped = true
         engine.inputNode.removeTap(onBus: 0)
         engine.stop()
+        lock.withLock { rms = 0 }
         request.endAudio()
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
     }
