@@ -28,6 +28,9 @@ struct HomeView: View {
     /// 1 nahoře, 0 po odscrollování; podle toho mizí vlny na pozadí.
     @State private var backgroundVisibility: CGFloat = 1
     @State private var pull = HomePull()
+    @State private var isEditingDashboard = false
+    @State private var isShowingWidgetCatalog = false
+    @State private var dashboardScroll = DashboardScroll()
 
     private var pockets: [HomePocket] {
         [
@@ -71,17 +74,12 @@ struct HomeView: View {
                     quickActions
                         .padding(.top, 27)
 
-                    VStack(spacing: 16) {
-                        transactionsCard
-                        featureCarousel
-                        monthCard
-                        addPill
-                            .padding(.vertical, 16)
-                    }
-                    .padding(.top, 28)
-                    .revealsOnUnlock(4)
+                    dashboard
+                        .padding(.top, 28)
+                        .revealsOnUnlock(4)
                 }
             }
+            .tracksDashboardScroll(dashboardScroll)
             .onScrollGeometryChange(for: CGFloat.self) { geometry in
                 let offset = geometry.contentOffset.y + geometry.contentInsets.top
                 return min(max(1 - offset / 320, 0), 1)
@@ -103,7 +101,7 @@ struct HomeView: View {
             }
             .scrollEdgeEffectStyle(.soft, for: .top)
             .collapsesTabBar()
-            .safeAreaBar(edge: .top) { header.pullShift(pull, ratio: 0.5).revealsOnUnlock(0) }
+            .safeAreaBar(edge: .top) { topBar.pullShift(pull, ratio: 0.5).revealsOnUnlock(0) }
             .background(alignment: .top) { PullHint(pull: pull) }
             .background { pageBackground }
             .toolbarVisibility(.hidden, for: .navigationBar)
@@ -114,6 +112,37 @@ struct HomeView: View {
     }
 
     // MARK: - Hlavička
+
+    private var topBar: some View {
+        header
+            .opacity(isEditingDashboard ? 0 : 1)
+            .allowsHitTesting(!isEditingDashboard)
+            .accessibilityHidden(isEditingDashboard)
+            .overlay {
+                if isEditingDashboard { editingBar.transition(.opacity) }
+            }
+    }
+
+    private var editingBar: some View {
+        HStack {
+            GlassIconButton(systemImage: "plus", label: "Přidat widget") { isShowingWidgetCatalog = true }
+            Spacer()
+            Button {
+                withAnimation(.smooth(duration: 0.3)) { isEditingDashboard = false }
+            } label: {
+                Text("Hotovo")
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(.primary)
+                    .padding(.horizontal, 18)
+                    .frame(height: 44)
+                    .glassEffect(.regular.interactive(), in: Capsule())
+                    .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 16)
+        .padding(.bottom, 4)
+    }
 
     private var header: some View {
         HStack(spacing: HomeHeader.spacing) {
@@ -304,6 +333,25 @@ struct HomeView: View {
             .minimumScaleFactor(0.8)
     }
 
+    // MARK: - Karty a widgety
+
+    private var dashboard: some View {
+        let user = authState.currentUser?.email ?? ""
+        return HomeDashboard(
+            user: user, financeStore: financeStore,
+            isEditing: $isEditingDashboard, isShowingCatalog: $isShowingWidgetCatalog,
+            hideBalances: hideBalances, scroll: dashboardScroll,
+            openSettings: { isShowingSettings = true }
+        ) { block in
+            switch block {
+            case .transactions: transactionsCard
+            case .features: featureCarousel
+            case .month: monthCard
+            }
+        }
+        .id(user)
+    }
+
     // MARK: - Transakce
 
     private var transactionsCard: some View {
@@ -463,20 +511,6 @@ struct HomeView: View {
         }
         .padding(16)
         .contentShape(Rectangle())
-    }
-
-    private var addPill: some View {
-        Button {
-            openAddSheet?(.expense)
-        } label: {
-            Label("Přidat záznam", systemImage: "plus")
-                .font(.subheadline.weight(.medium))
-                .foregroundStyle(.primary)
-                .padding(.horizontal, 18)
-                .frame(height: 40)
-                .homeCard()
-        }
-        .buttonStyle(SkrblaPressStyle())
     }
 
     // MARK: - Pomocné

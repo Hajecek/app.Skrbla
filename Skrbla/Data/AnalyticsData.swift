@@ -246,8 +246,13 @@ struct AnalyticsData {
     let dates: ClosedRange<Date>?
 
     init(expenses: [Expense], category: ExpenseCategory?) {
+        self.init(expenses: expenses, categories: category.map { [$0] } ?? [])
+    }
+
+    /// Prázdný výběr kategorií znamená všechny.
+    init(expenses: [Expense], categories: Set<ExpenseCategory>) {
         let included = expenses.filter { !$0.isExcludedFromAnalytics }
-        entries = category == nil ? included : included.filter { $0.category == category }
+        entries = categories.isEmpty ? included : included.filter { categories.contains($0.category) }
         let dates = included.map(\.date)
         if let first = dates.min(), let last = dates.max() {
             self.dates = first...last

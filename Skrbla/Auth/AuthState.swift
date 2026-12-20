@@ -86,6 +86,7 @@ final class AuthState: ObservableObject {
         guard var user = currentUser else { return }
         user.name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         user.email = email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if let old = currentUser?.email { DashboardStore.rename(from: old, to: user.email) }
         currentUser = user
     }
 
