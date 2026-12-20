@@ -4,6 +4,8 @@
 //
 //  Při scrollování dolů zmenší systémovou lištu na samotné ikony.
 //  Po odemčení aplikace lišta vyjede zespodu, dokud je zamčeno, čeká pod okrajem.
+//  Posun i zmenšení jdou přes `sublayerTransform`, ne přes `transform` lišty. Systém jí při odchodu
+//  na pozadí a návratu nastavuje `frame` a ten se s `transform` nesnáší: lišta by zůstala posunutá.
 //  Vestavěné `tabBarMinimizeBehavior` nechá jen vybranou záložku, takže by schovalo plus.
 //
 
@@ -36,14 +38,14 @@ struct TabBarCompactor: UIViewControllerRepresentable {
                 guard let tabBar = tabBarController?.tabBar else { return }
                 tabBar.layer.removeAllAnimations()
                 guard isRevealed else {
-                    tabBar.transform = transform(for: tabBar)
+                    tabBar.layer.sublayerTransform = transform(for: tabBar)
                     return
                 }
                 UIView.animate(
                     withDuration: 0.75, delay: 0.3, usingSpringWithDamping: 0.7, initialSpringVelocity: 0,
                     options: [.beginFromCurrentState, .allowUserInteraction]
                 ) {
-                    tabBar.transform = self.transform(for: tabBar)
+                    tabBar.layer.sublayerTransform = self.transform(for: tabBar)
                 }
             }
         }
@@ -52,16 +54,16 @@ struct TabBarCompactor: UIViewControllerRepresentable {
         override func viewIsAppearing(_ animated: Bool) {
             super.viewIsAppearing(animated)
             guard !isRevealed, let tabBar = tabBarController?.tabBar else { return }
-            tabBar.transform = transform(for: tabBar)
+            tabBar.layer.sublayerTransform = transform(for: tabBar)
         }
 
-        private func transform(for tabBar: UITabBar) -> CGAffineTransform {
-            guard isRevealed else { return CGAffineTransform(translationX: 0, y: tabBar.bounds.height + 60) }
-            guard isCompact else { return .identity }
+        private func transform(for tabBar: UITabBar) -> CATransform3D {
+            guard isRevealed else { return CATransform3DMakeTranslation(0, tabBar.bounds.height + 60, 0) }
+            guard isCompact else { return CATransform3DIdentity }
             let scale: CGFloat = 0.84
             // Lišta se zmenšuje ke spodnímu okraji, ne ke svému středu.
-            return CGAffineTransform(translationX: 0, y: tabBar.bounds.height * (1 - scale) / 4)
-                .scaledBy(x: scale, y: scale)
+            let shift = CATransform3DMakeTranslation(0, tabBar.bounds.height * (1 - scale) / 4, 0)
+            return CATransform3DScale(shift, scale, scale, 1)
         }
 
         override func loadView() {
@@ -92,7 +94,7 @@ struct TabBarCompactor: UIViewControllerRepresentable {
             let transform = transform(for: tabBar)
             guard animated else {
                 updateTitles(in: tabBar)
-                tabBar.transform = transform
+                tabBar.layer.sublayerTransform = transform
                 return
             }
             UIView.animate(
@@ -101,7 +103,7 @@ struct TabBarCompactor: UIViewControllerRepresentable {
             ) {
                 self.updateTitles(in: tabBar)
                 tabBar.layoutIfNeeded()
-                tabBar.transform = transform
+                tabBar.layer.sublayerTransform = transform
             }
         }
     }
