@@ -91,6 +91,7 @@ struct SkrblaApp: App {
             .environmentObject(sessionUnlock)
             .environmentObject(FinanceStore.shared)
             .environment(\.sessionUnlocked, sessionUnlock.isUnlocked)
+            .environment(\.launchCoverShown, isLocked || showsCover)
             .onChange(of: authState.isLoggedIn) { _, isLoggedIn in
                 if isLoggedIn {
                     // Kdo se právě přihlásil, nemusí se hned ověřovat znovu.

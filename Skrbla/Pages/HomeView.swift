@@ -18,6 +18,7 @@ struct HomeView: View {
     @Environment(\.selectAppTab) private var selectAppTab
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.launchCoverShown) private var launchCoverShown
 
     @AppStorage("home.hideBalances") private var hideBalances = false
     @State private var selectedPocket: Int? = 0
@@ -142,8 +143,10 @@ struct HomeView: View {
             .buttonStyle(.plain)
             .accessibilityLabel("Vyhledat")
             .accessibilityAction(named: "Zeptat se Skrbly") { openHomeOverlay?(.assistant) }
-            .task {
-                // Až po rozběhnutí domovské obrazovky, ať se nezadrhne.
+            .task(id: launchCoverShown) {
+                // Vytvoření stránky na chvíli zastaví hlavní vlákno. Pod úvodní obrazovkou
+                // by trefilo poskok maskota, proto až po ní a po rozběhnutí domovské obrazovky.
+                guard !launchCoverShown else { return }
                 try? await Task.sleep(for: .seconds(1))
                 if !Task.isCancelled { MascotPage.preload() }
             }
