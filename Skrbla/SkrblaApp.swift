@@ -17,22 +17,21 @@ struct SkrblaApp: App {
     @StateObject private var sessionUnlock = SessionUnlockState()
     @AppStorage(onboardingCompletedKey) private var hasCompletedOnboarding = false
     @AppStorage(appearanceModeKey) private var appearanceModeRaw: String = "system"
-    @State private var showLaunchScreen = true
-    @State private var showBiometricVerification = false
-    @State private var hasVerifiedBiometricThisSession = false
+    /// Úvod s maskotem už proběhl.
+    @State private var launchFinished = false
+    /// LaunchView zůstává i po odemčení, dokud se nerozplyne.
+    @State private var showsCover = true
+    /// Každé zamčení dostane novou obrazovku, aby nezdědila stav té rozplynuté.
+    @State private var coverID = 0
     @State private var backgroundedAt: Date?
     @Environment(\.scenePhase) private var scenePhase
 
-    private var needsImmediateBiometricOnResume: Bool {
-        guard authState.isLoggedIn, scenePhase == .active, let at = backgroundedAt else { return false }
-        return Date().timeIntervalSince(at) >= 5
-    }
+    /// Po kolika sekundách na pozadí se aplikace zamkne.
+    private let lockDelay: TimeInterval = 5
 
-    private var shouldShowBiometricOverlay: Bool {
-        guard authState.isLoggedIn else { return false }
-        if showBiometricVerification || needsImmediateBiometricOnResume { return true }
-        if !showLaunchScreen, hasCompletedOnboarding, !hasVerifiedBiometricThisSession { return true }
-        return false
+    /// Zámek chrání až hotový účet. Přihlášení a onboarding nic soukromého neukazují.
+    private var isLocked: Bool {
+        authState.isLoggedIn && hasCompletedOnboarding && !sessionUnlock.isUnlocked
     }
 
     private var preferredColorScheme: ColorScheme? {
@@ -46,9 +45,8 @@ struct SkrblaApp: App {
     var body: some Scene {
         WindowGroup {
             ZStack {
-                if showLaunchScreen {
-                    LaunchView()
-                } else if !authState.isLoggedIn {
+                // Obsah se chystá už pod úvodní obrazovkou, ať je po odemčení hned hotový.
+                if !authState.isLoggedIn {
                     LoginView()
                 } else if !hasCompletedOnboarding {
                     OnboardingView(onFinish: {
@@ -65,29 +63,25 @@ struct SkrblaApp: App {
                         .zIndex(2)
                 }
 
-                if shouldShowBiometricOverlay {
-                    BiometricVerificationView(onSuccess: {
-                        withAnimation(.easeInOut(duration: 0.35)) {
-                            showBiometricVerification = false
-                            hasVerifiedBiometricThisSession = true
-                            sessionUnlock.unlock()
-                        }
-                    })
-                    .ignoresSafeArea()
-                    .transition(.opacity)
+                if isLocked || showsCover {
+                    LaunchView(locked: isLocked, coldStart: !launchFinished) { [coverID] in
+                        // Odemknout smí jen obrazovka, která patří k poslednímu zamčení.
+                        guard coverID == self.coverID else { return }
+                        showsCover = true
+                        launchFinished = true
+                        if authState.isLoggedIn { sessionUnlock.unlock() }
+                    } onHidden: { [coverID] in
+                        if coverID == self.coverID { showsCover = false }
+                    }
+                    .id(coverID)
+                    // Rozplyne se sama, zamknout se musí okamžitě.
+                    .transition(.identity)
                     .zIndex(3)
                 }
             }
             .preferredColorScheme(preferredColorScheme)
-            .animation(.easeInOut(duration: 0.25), value: showLaunchScreen)
             .animation(.easeInOut(duration: 0.25), value: authState.isLoggedIn)
             .animation(.easeInOut(duration: 0.25), value: hasCompletedOnboarding)
-            .task {
-                try? await Task.sleep(for: .milliseconds(1100))
-                withAnimation(.easeInOut(duration: 0.25)) {
-                    showLaunchScreen = false
-                }
-            }
             .onOpenURL { url in
                 guard FirebaseApp.app() != nil else { return }
                 _ = Auth.auth().canHandle(url)
@@ -98,9 +92,11 @@ struct SkrblaApp: App {
             .environmentObject(FinanceStore.shared)
             .environment(\.sessionUnlocked, sessionUnlock.isUnlocked)
             .onChange(of: authState.isLoggedIn) { _, isLoggedIn in
-                if !isLoggedIn {
+                if isLoggedIn {
+                    // Kdo se právě přihlásil, nemusí se hned ověřovat znovu.
+                    sessionUnlock.unlock()
+                } else {
                     sessionUnlock.lock()
-                    hasVerifiedBiometricThisSession = false
                     LiveActivityManager.shared.endActivity()
                 }
             }
@@ -108,17 +104,14 @@ struct SkrblaApp: App {
                 switch newPhase {
                 case .background:
                     backgroundedAt = Date()
-                case .inactive:
-                    if authState.isLoggedIn, let at = backgroundedAt, Date().timeIntervalSince(at) >= 5 {
-                        showBiometricVerification = true
+                case .inactive, .active:
+                    // Při návratu jde scéna přes inactive, zamknout se má dřív, než je obsah vidět.
+                    if let at = backgroundedAt, Date().timeIntervalSince(at) >= lockDelay {
+                        backgroundedAt = nil
+                        coverID += 1
                         sessionUnlock.lock()
                     }
-                case .active:
-                    if authState.isLoggedIn, let at = backgroundedAt, Date().timeIntervalSince(at) >= 5 {
-                        showBiometricVerification = true
-                        sessionUnlock.lock()
-                    }
-                    backgroundedAt = nil
+                    if newPhase == .active { backgroundedAt = nil }
                 default:
                     break
                 }

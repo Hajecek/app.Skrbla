@@ -10,6 +10,8 @@ struct SignalWaveBackground: View {
     /// Krytí vln vůči barvě pozadí, nižší hodnoty nechají vyniknout obsah.
     var waveOpacity: Double = 0.6
     var isPaused = false
+    /// Vlny přes celou výšku, jinak se vytratí u řady akcí. Horní část je v obou případech stejná.
+    var fillsScreen = false
 
     @Environment(\.colorScheme) private var scheme
     @Environment(\.scenePhase) private var scenePhase
@@ -30,6 +32,7 @@ struct SignalWaveBackground: View {
                         .float(time),
                         .float(waveOpacity),
                         .float(scheme == .dark ? 0.05 : 0.03),
+                        .float(fillsScreen ? 1 : 0),
                         .color(palette.base),
                         .color(palette.rim),
                         .color(palette.second),

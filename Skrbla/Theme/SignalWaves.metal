@@ -39,7 +39,7 @@ static float3 waveRamp(float v, float3 base, float3 rim, float3 second,
 }
 
 [[ stitchable ]] half4 signalWaves(float2 position, half4 color, float4 bounds,
-                                   float time, float opacity, float grain,
+                                   float time, float opacity, float grain, float fullness,
                                    half4 base, half4 rim, half4 second,
                                    half4 middle, half4 fourth, half4 core) {
     float2 size = max(bounds.zw, 1.0);
@@ -68,10 +68,11 @@ static float3 waveRamp(float v, float3 base, float3 rim, float3 second,
                                                   bandPosition * 0.55 + time * 0.22));
 
     // Syté u okraje, pod zůstatkem tlumené, vytrácejí se u řady tlačítek.
+    // S fullness 1 se nevytratí a jdou až dolů.
     float depth = max(p.y / unit - 0.5 * wave, 0.0);
     float reach = 0.72 + 0.06 * smoothNoise(float2(time * 0.25, 44.5));
     float envelope = mix(1.0, 0.36, smoothstep(0.0, 0.20, depth))
-                   * (1.0 - smoothstep(0.18, reach, depth));
+                   * mix(1.0 - smoothstep(0.18, reach, depth), 1.0, fullness);
     float topValue = envelope * glow * mix(0.08, 1.0, band);
 
     // Zelená místa: dvě nezávisle plující pole, která se nahodile potkávají a mizí.
@@ -79,7 +80,7 @@ static float3 waveRamp(float v, float3 base, float3 rim, float3 second,
     float patchA = smoothNoise(spot + float2(time * 0.16 + 80.0, 90.0 - time * 0.11));
     float patchB = smoothNoise(spot * 1.5 + float2(130.0 - time * 0.13, time * 0.19 + 70.0));
     float green = smoothstep(0.05, 0.60, patchA * 0.65 + patchB * 0.55);
-    green *= band * (1.0 - smoothstep(0.32, reach, depth));
+    green *= band * mix(1.0 - smoothstep(0.32, reach, depth), 1.0, fullness);
 
     float value = saturate(topValue + 0.62 * green);
     float3 rgb = waveRamp(value, float3(base.rgb), float3(rim.rgb), float3(second.rgb),

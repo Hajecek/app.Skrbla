@@ -35,7 +35,9 @@ struct HomeView: View {
                 detail: financeStore.monthlyBudget > 0
                     ? "Zbývá z \(money(financeStore.monthlyBudget))"
                     : "Rozpočet není nastavený",
-                systemImage: "building.columns.fill"
+                systemImage: "building.columns.fill",
+                // Zbytek odtiká z celého rozpočtu dolů, u nedotčeného by se nic nehýbalo.
+                countsFrom: financeStore.thisMonthSpent > 0 ? financeStore.monthlyBudget : 0
             ),
             HomePocket(
                 name: "Výdaje",
@@ -59,9 +61,11 @@ struct HomeView: View {
                     balancePager
                         .padding(.top, 70)
                         .pullShift(pull, ratio: -0.35)
+                        .revealsOnUnlock(1)
                     accountsPill
                         .padding(.top, 58)
                         .pullShift(pull, ratio: -0.35)
+                        .revealsOnUnlock(2)
                     quickActions
                         .padding(.top, 27)
 
@@ -73,6 +77,7 @@ struct HomeView: View {
                             .padding(.vertical, 16)
                     }
                     .padding(.top, 28)
+                    .revealsOnUnlock(4)
                 }
             }
             .onScrollGeometryChange(for: CGFloat.self) { geometry in
@@ -96,7 +101,7 @@ struct HomeView: View {
             }
             .scrollEdgeEffectStyle(.soft, for: .top)
             .collapsesTabBar()
-            .safeAreaBar(edge: .top) { header.pullShift(pull, ratio: 0.5) }
+            .safeAreaBar(edge: .top) { header.pullShift(pull, ratio: 0.5).revealsOnUnlock(0) }
             .background(alignment: .top) { PullHint(pull: pull) }
             .background { pageBackground }
             .toolbarVisibility(.hidden, for: .navigationBar)
@@ -174,9 +179,11 @@ struct HomeView: View {
         VStack(spacing: 2) {
             Text("\(pocket.name) · CZK")
                 .font(.subheadline)
-            balanceText(pocket.amount)
-                .lineLimit(1)
-                .minimumScaleFactor(0.5)
+            UnlockCounter(start: pocket.countsFrom, value: pocket.amount, order: 1) { amount in
+                balanceText(amount)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.5)
+            }
             Label(pocket.detail, systemImage: pocket.systemImage)
                 .font(.subheadline)
                 .labelIconToTitleSpacing(9)
@@ -228,8 +235,11 @@ struct HomeView: View {
     private var quickActions: some View {
         HStack(alignment: .top, spacing: 0) {
             quickAction("Přidat", "plus") { openAddSheet?(.expense) }
+                .revealsOnUnlock(3)
             quickAction("Historie", "clock.fill") { selectAppTab?(.history) }
+                .revealsOnUnlock(4)
             quickAction("Analýzy", "chart.bar.fill") { openHomeOverlay?(.analytics) }
+                .revealsOnUnlock(5)
 
             // Popisek je mimo menu, jinak by systém roztáhl sklo i přes něj.
             VStack(spacing: 10) {
@@ -253,6 +263,7 @@ struct HomeView: View {
                     .accessibilityHidden(true)
             }
             .frame(maxWidth: .infinity)
+            .revealsOnUnlock(6)
         }
         .padding(.horizontal, 16)
     }
@@ -306,14 +317,15 @@ struct HomeView: View {
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 28)
             } else {
-                ForEach(financeStore.recentExpenses.prefix(5)) { expense in
+                ForEach(Array(financeStore.recentExpenses.prefix(5).enumerated()), id: \.element.id) { index, expense in
                     Button {
                         openExpense?(expense)
                     } label: {
-                        ExpenseRowView(expense: expense, isAmountHidden: hideBalances)
+                        ExpenseRowView(expense: expense, isAmountHidden: hideBalances, unlockOrder: 5 + index)
                             .padding(16)
                     }
                     .buttonStyle(ExpenseRowPressStyle())
+                    .revealsOnUnlock(5 + index, distance: 28)
                 }
 
                 Button {
@@ -485,6 +497,8 @@ private struct HomePocket {
     let amount: Double
     let detail: String
     let systemImage: String
+    /// Odkud se částka po odemčení dopočítává.
+    var countsFrom: Double = 0
 }
 
 // MARK: - Ilustrace karet

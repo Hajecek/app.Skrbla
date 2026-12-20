@@ -3,6 +3,7 @@
 //  Skrbla
 //
 //  Při scrollování dolů zmenší systémovou lištu na samotné ikony.
+//  Po odemčení aplikace lišta vyjede zespodu, dokud je zamčeno, čeká pod okrajem.
 //  Vestavěné `tabBarMinimizeBehavior` nechá jen vybranou záložku, takže by schovalo plus.
 //
 
@@ -13,18 +14,54 @@ struct TabBarCompactor: UIViewControllerRepresentable {
     let isCompact: Bool
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.sessionUnlocked) private var sessionUnlocked
 
     func makeUIViewController(context: Context) -> Controller { Controller() }
 
     func updateUIViewController(_ controller: Controller, context: Context) {
         controller.reduceMotion = reduceMotion
         controller.isCompact = isCompact
+        controller.isRevealed = sessionUnlocked || reduceMotion
     }
 
     final class Controller: UIViewController {
         var reduceMotion = false
         var isCompact = false {
             didSet { if isCompact != oldValue { apply(animated: !reduceMotion) } }
+        }
+
+        var isRevealed = true {
+            didSet {
+                guard isRevealed != oldValue else { return }
+                guard let tabBar = tabBarController?.tabBar else { return }
+                tabBar.layer.removeAllAnimations()
+                guard isRevealed else {
+                    tabBar.transform = transform(for: tabBar)
+                    return
+                }
+                UIView.animate(
+                    withDuration: 0.75, delay: 0.3, usingSpringWithDamping: 0.7, initialSpringVelocity: 0,
+                    options: [.beginFromCurrentState, .allowUserInteraction]
+                ) {
+                    tabBar.transform = self.transform(for: tabBar)
+                }
+            }
+        }
+
+        /// Při studeném startu přijde zamčený stav dřív, než lišta existuje.
+        override func viewIsAppearing(_ animated: Bool) {
+            super.viewIsAppearing(animated)
+            guard !isRevealed, let tabBar = tabBarController?.tabBar else { return }
+            tabBar.transform = transform(for: tabBar)
+        }
+
+        private func transform(for tabBar: UITabBar) -> CGAffineTransform {
+            guard isRevealed else { return CGAffineTransform(translationX: 0, y: tabBar.bounds.height + 60) }
+            guard isCompact else { return .identity }
+            let scale: CGFloat = 0.84
+            // Lišta se zmenšuje ke spodnímu okraji, ne ke svému středu.
+            return CGAffineTransform(translationX: 0, y: tabBar.bounds.height * (1 - scale) / 4)
+                .scaledBy(x: scale, y: scale)
         }
 
         override func loadView() {
@@ -52,12 +89,7 @@ struct TabBarCompactor: UIViewControllerRepresentable {
 
         private func apply(animated: Bool) {
             guard let tabBar = tabBarController?.tabBar else { return }
-            let scale: CGFloat = 0.84
-            // Lišta se zmenšuje ke spodnímu okraji, ne ke svému středu.
-            let transform = isCompact
-                ? CGAffineTransform(translationX: 0, y: tabBar.bounds.height * (1 - scale) / 4)
-                    .scaledBy(x: scale, y: scale)
-                : .identity
+            let transform = transform(for: tabBar)
             guard animated else {
                 updateTitles(in: tabBar)
                 tabBar.transform = transform
