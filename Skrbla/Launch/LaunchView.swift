@@ -2,7 +2,7 @@
 //  LaunchView.swift
 //  Skrbla
 //
-//  Start aplikace a zámek. Nejdřív maskot s názvem, potom ověření s avatarem.
+//  Start aplikace a zámek. Nejdřív poskočí maskot, potom se promění v ověření s avatarem.
 //  Maskot začíná přesně tam, kde ho ukazuje systémová úvodní obrazovka
 //  (UILaunchScreen v Info.plist), takže start naváže bez probliknutí.
 //
@@ -19,10 +19,10 @@ struct LaunchView: View {
     /// Obrazovka se rozplynula a dá se odebrat.
     let onHidden: () -> Void
 
-    /// Velikost a výška nad středem musí sedět s obrázkem LaunchMascot v Assets. Ten má
-    /// průhledný spodek, protože systém umí úvodní obrázek jen vycentrovat.
-    private static let mascotSize: CGFloat = 112
-    private static let mascotLift: CGFloat = 96
+    /// Velikost musí sedět s obrázkem LaunchMascot v Assets, systém ho ukazuje uprostřed.
+    private static let mascotSize: CGFloat = 140
+    /// O kolik je avatar nad středem obrazovky, kde stojí uvítání.
+    private static let avatarLift: CGFloat = 96
     private static let avatarSize: CGFloat = 84
 
     private enum Stage { case intro, waiting, authenticating, done }
@@ -34,7 +34,6 @@ struct LaunchView: View {
 
     @State private var stage = Stage.intro
     @State private var showsLock: Bool
-    @State private var showsName = false
     @State private var hops = 0
     @State private var method = DeviceUnlock.Method.none
     @State private var message: String?
@@ -96,23 +95,16 @@ struct LaunchView: View {
 
     // MARK: - Úvod
 
+    /// Maskot stojí sám uprostřed. Při přechodu vyletí na místo avataru a promění se v něj.
     private var intro: some View {
-        // Název je přesně uprostřed obrazovky, maskot stojí nad ním.
-        ZStack {
-            name
-                .fixedSize()
-                .scaleEffect(showsLock && !reduceMotion ? 0.8 : 1)
-
-            // Maskot se na místě promění v avatar, název v uvítání.
-            mascot
-                .scaleEffect(showsLock && !reduceMotion ? 0.7 : 1)
-                .offset(y: -Self.mascotLift)
-        }
-        .blur(radius: showsLock && !reduceMotion ? 12 : 0)
-        .opacity(showsLock ? 0 : 1)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Skrbla")
-        .accessibilityHidden(showsLock)
+        mascot
+            .scaleEffect(showsLock && !reduceMotion ? Self.avatarSize / Self.mascotSize : 1)
+            .offset(y: showsLock && !reduceMotion ? -Self.avatarLift : 0)
+            .blur(radius: showsLock && !reduceMotion ? 8 : 0)
+            .opacity(showsLock ? 0 : 1)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Skrbla")
+            .accessibilityHidden(showsLock)
     }
 
     private var mascot: some View {
@@ -135,7 +127,7 @@ struct LaunchView: View {
                 }
                 KeyframeTrack(\.lift) {
                     LinearKeyframe(0, duration: 0.16)
-                    CubicKeyframe(-44, duration: 0.22)
+                    CubicKeyframe(-56, duration: 0.22)
                     CubicKeyframe(0, duration: 0.2)
                 }
                 KeyframeTrack(\.tilt) {
@@ -145,24 +137,6 @@ struct LaunchView: View {
                     SpringKeyframe(0, duration: 0.4, spring: .bouncy)
                 }
             }
-    }
-
-    /// Písmena vyskakují po sobě, jako by je maskot dopadem vyhodil.
-    private var name: some View {
-        HStack(spacing: 0) {
-            ForEach(Array("Skrbla".enumerated()), id: \.offset) { index, letter in
-                Text(String(letter))
-                    .offset(y: showsName || reduceMotion ? 0 : 26)
-                    .scaleEffect(showsName || reduceMotion ? 1 : 0.6, anchor: .bottom)
-                    .opacity(showsName ? 1 : 0)
-                    .animation(
-                        .spring(response: 0.42, dampingFraction: 0.6).delay(reduceMotion ? 0 : Double(index) * 0.045),
-                        value: showsName
-                    )
-            }
-        }
-        .font(.system(size: 46, weight: .black).width(.expanded))
-        .foregroundStyle(SkrblaTheme.text(scheme))
     }
 
     // MARK: - Ověření
@@ -187,19 +161,21 @@ struct LaunchView: View {
         }
     }
 
-    /// Stejná skladba jako úvod: text uprostřed obrazovky, avatar místo maskota.
+    /// Uvítání uprostřed obrazovky, avatar nad ním.
     private var lock: some View {
         ZStack {
             greeting
+                .offset(y: showsLock || reduceMotion ? 0 : 24)
+                .blur(radius: showsLock || reduceMotion ? 0 : 8)
 
             UserAvatarView(user: authState.currentUser, size: Self.avatarSize)
                 .overlay { Circle().strokeBorder(SkrblaTheme.text(scheme).opacity(0.85), lineWidth: 1.5) }
                 .modifier(Shake(trigger: failureCount))
                 .accessibilityHidden(true)
-                .offset(y: -Self.mascotLift)
+                // Vychází z místa a velikosti maskota.
+                .scaleEffect(showsLock || reduceMotion ? 1 : Self.mascotSize / Self.avatarSize)
+                .offset(y: showsLock || reduceMotion ? -Self.avatarLift : 0)
         }
-            .scaleEffect(showsLock || reduceMotion ? 1 : 1.2)
-            .blur(radius: showsLock || reduceMotion ? 0 : 10)
             .opacity(showsLock ? 1 : 0)
             // Po ověření uvolní místo stránce.
             .scaleEffect(stage == .done && !reduceMotion ? 1.25 : 1)
@@ -257,10 +233,8 @@ struct LaunchView: View {
         if coldStart {
             await waitForSmoothFrames()
             if !reduceMotion { hops += 1 }
-            // Název vyskočí ve chvíli, kdy maskot dopadne.
-            try? await Task.sleep(for: .milliseconds(reduceMotion ? 0 : 480))
-            showsName = true
-            try? await Task.sleep(for: .milliseconds(950))
+            // Nechá maskota doskočit a dopružit.
+            try? await Task.sleep(for: .milliseconds(reduceMotion ? 700 : 1100))
             guard !Task.isCancelled else { return }
         }
 
