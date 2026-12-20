@@ -9,11 +9,11 @@
 /* Begin PBXBuildFile section */
 		0726DB082F5219D2000CC7F6 /* FirebaseMessaging in Frameworks */ = {isa = PBXBuildFile; productRef = 0726DB092F5219D2000CC7F6 /* FirebaseMessaging */; };
 		0726DB0B2F530001000CC7F6 /* FirebaseAuth in Frameworks */ = {isa = PBXBuildFile; productRef = 0726DB0C2F530001000CC7F6 /* FirebaseAuth */; };
-		07A1C0012F900001000CC7F6 /* VoiceGlowKit in Frameworks */ = {isa = PBXBuildFile; productRef = 07A1C0022F900001000CC7F6 /* VoiceGlowKit */; };
-		07A1C0042F900001000CC7F6 /* BorderBeamKit in Frameworks */ = {isa = PBXBuildFile; productRef = 07A1C0052F900001000CC7F6 /* BorderBeamKit */; };
 		07906B652E723CE300F865B6 /* WidgetKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 07906B642E723CE300F865B6 /* WidgetKit.framework */; };
 		07906B672E723CE300F865B6 /* SwiftUI.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 07906B662E723CE300F865B6 /* SwiftUI.framework */; };
 		07906B782E723CE500F865B6 /* SkrblaWidgetExtension.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 07906B622E723CE300F865B6 /* SkrblaWidgetExtension.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		07A1C0012F900001000CC7F6 /* VoiceGlowKit in Frameworks */ = {isa = PBXBuildFile; productRef = 07A1C0022F900001000CC7F6 /* VoiceGlowKit */; };
+		07A1C0042F900001000CC7F6 /* BorderBeamKit in Frameworks */ = {isa = PBXBuildFile; productRef = 07A1C0052F900001000CC7F6 /* BorderBeamKit */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -315,7 +315,7 @@
 			minimizedProjectReferenceProxies = 1;
 			packageReferences = (
 				0726DB0A2F5219D2000CC7F6 /* XCRemoteSwiftPackageReference "firebase-ios-sdk" */,
-				07A1C0032F900001000CC7F6 /* XCRemoteSwiftPackageReference "Libraries.dev" */,
+				07A1C0032F900001000CC7F6 /* XCRemoteSwiftPackageReference "Libraries" */,
 			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = 071DF54A2E5D9D0D00927A7B /* Products */;
@@ -793,7 +793,7 @@
 				minimumVersion = 12.10.0;
 			};
 		};
-		07A1C0032F900001000CC7F6 /* XCRemoteSwiftPackageReference "Libraries.dev" */ = {
+		07A1C0032F900001000CC7F6 /* XCRemoteSwiftPackageReference "Libraries" */ = {
 			isa = XCRemoteSwiftPackageReference;
 			repositoryURL = "https://github.com/Jakubantalik/Libraries.dev";
 			requirement = {
@@ -816,12 +816,12 @@
 		};
 		07A1C0022F900001000CC7F6 /* VoiceGlowKit */ = {
 			isa = XCSwiftPackageProductDependency;
-			package = 07A1C0032F900001000CC7F6 /* XCRemoteSwiftPackageReference "Libraries.dev" */;
+			package = 07A1C0032F900001000CC7F6 /* XCRemoteSwiftPackageReference "Libraries" */;
 			productName = VoiceGlowKit;
 		};
 		07A1C0052F900001000CC7F6 /* BorderBeamKit */ = {
 			isa = XCSwiftPackageProductDependency;
-			package = 07A1C0032F900001000CC7F6 /* XCRemoteSwiftPackageReference "Libraries.dev" */;
+			package = 07A1C0032F900001000CC7F6 /* XCRemoteSwiftPackageReference "Libraries" */;
 			productName = BorderBeamKit;
 		};
 /* End XCSwiftPackageProductDependency section */
