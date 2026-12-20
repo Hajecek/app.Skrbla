@@ -267,12 +267,16 @@ struct AssistantView: View {
                 .symbolEffect(.variableColor.iterative, isActive: !reduceMotion)
                 .frame(height: 20)
                 .accessibilityLabel("SAI přemýšlí")
-        case .answer(let text):
-            Text(text)
-                .font(.system(size: 17))
-                .lineSpacing(3)
-                .textSelection(.enabled)
-                .padding(.trailing, 16)
+        case .answer(let reply):
+            if let breakdown = reply.breakdown {
+                AssistantBreakdownCard(breakdown: breakdown)
+            } else {
+                Text(reply.text)
+                    .font(.system(size: 17))
+                    .lineSpacing(3)
+                    .textSelection(.enabled)
+                    .padding(.trailing, 16)
+            }
         }
     }
 
@@ -298,12 +302,12 @@ struct AssistantView: View {
                 expenses: financeStore.expenses,
                 subscriptions: financeStore.subscriptions,
                 monthlyBudget: financeStore.monthlyBudget
-            ).answer(to: question)
+            ).reply(to: question)
             withAnimation(.smooth(duration: 0.4)) {
                 messages.removeAll { $0.id == thinking.id }
                 messages.append(AssistantMessage(content: .answer(answer)))
             }
-            AccessibilityNotification.Announcement(answer).post()
+            AccessibilityNotification.Announcement(answer.text).post()
         }
     }
 
@@ -437,7 +441,7 @@ private struct AssistantMessage: Identifiable {
     enum Content: Equatable {
         case question(String)
         case thinking
-        case answer(String)
+        case answer(AssistantEngine.Reply)
     }
 
     let id = UUID()

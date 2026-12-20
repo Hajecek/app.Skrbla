@@ -40,6 +40,17 @@ struct AssistantEngineTests {
         #expect(!text.contains("Ostatní"))
     }
 
+    @Test func topCategoriesCarryBreakdown() throws {
+        let breakdown = try #require(engine.reply(to: "Za co utrácím nejvíc peněz?").breakdown)
+        #expect(breakdown.total == 900)
+        #expect(breakdown.slices.map(\.category) == [.housing, .food])
+        #expect(breakdown.slices[1].entries.map(\.title) == ["Oběd"])
+        #expect(breakdown.category(at: 0.1) == .housing)
+        #expect(breakdown.category(at: 0.9) == .food)
+        #expect(breakdown.category(at: 1) == .food)
+        #expect(engine.reply(to: "Kde se dá ušetřit?").breakdown == nil)
+    }
+
     @Test func categoryAndPeriod() {
         #expect(answer("Kolik jsem utratil za jídlo minulý měsíc?").hasPrefix("Jídlo minulý měsíc: 400 Kč"))
     }

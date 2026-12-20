@@ -20,24 +20,37 @@ struct AssistantEngine {
         return calendar
     }
 
-    func answer(to question: String) -> String {
+    /// Text odpovědi, u přehledu kategorií i data pro kartu.
+    struct Reply: Equatable {
+        let text: String
+        let breakdown: AssistantBreakdown?
+
+        init(_ text: String, breakdown: AssistantBreakdown? = nil) {
+            self.text = text
+            self.breakdown = breakdown
+        }
+    }
+
+    func answer(to question: String) -> String { reply(to: question).text }
+
+    func reply(to question: String) -> Reply {
         let text = Self.fold(question)
         func has(_ stems: String...) -> Bool { stems.contains { text.contains($0) } }
         let period = period(in: text)
 
-        if has("pridat", "pridam", "zapsat", "zapis", "zadat", "novy vydaj", "novy prijem") { return Self.howToAdd }
+        if has("pridat", "pridam", "zapsat", "zapis", "zadat", "novy vydaj", "novy prijem") { return Reply(Self.howToAdd) }
         if has("predplat") {
-            return has("kdy", "nejbliz", "pristi") ? nextBillingAnswer : subscriptionsAnswer
+            return Reply(has("kdy", "nejbliz", "pristi") ? nextBillingAnswer : subscriptionsAnswer)
         }
-        if has("rozpoc", "zbyv", "zbyde", "jeste utratit", "muzu utratit") { return budgetAnswer }
-        if has("srovn", "porovn", "oproti", "nez minul") { return comparisonAnswer }
-        if has("usetr", "setrit") { return savingAnswer }
-        if let category = category(in: text) { return categoryAnswer(category, period) }
-        if has("prijem", "prijm", "vydelal", "vyplat") { return incomeAnswer(period) }
-        if has("nejvetsi", "nejdraz") { return largestAnswer(period) }
-        if has("za co", "nejvic", "kategori") { return topCategoriesAnswer(period) }
-        if has("utrat", "utrac", "vydaj", "kolik") { return spentAnswer(period) }
-        return Self.fallback
+        if has("rozpoc", "zbyv", "zbyde", "jeste utratit", "muzu utratit") { return Reply(budgetAnswer) }
+        if has("srovn", "porovn", "oproti", "nez minul") { return Reply(comparisonAnswer) }
+        if has("usetr", "setrit") { return Reply(savingAnswer) }
+        if let category = category(in: text) { return Reply(categoryAnswer(category, period)) }
+        if has("prijem", "prijm", "vydelal", "vyplat") { return Reply(incomeAnswer(period)) }
+        if has("nejvetsi", "nejdraz") { return Reply(largestAnswer(period)) }
+        if has("za co", "nejvic", "kategori") { return topCategoriesReply(period) }
+        if has("utrat", "utrac", "vydaj", "kolik") { return Reply(spentAnswer(period)) }
+        return Reply(Self.fallback)
     }
 
     static let howToAdd = "Klepni na plus vedle pole pro zprávu a vyber výdaj nebo příjem. "
@@ -100,14 +113,26 @@ struct AssistantEngine {
         return "Výdaje \(period.label): \(money(total(spent))). Počet záznamů: \(spent.count)."
     }
 
-    private func topCategoriesAnswer(_ period: Period) -> String {
+    private func topCategoriesReply(_ period: Period) -> Reply {
         let spent = entries(.expense, in: period.interval)
         let sum = total(spent)
-        guard sum > 0 else { return noExpenses(period) }
-        let rows = ranking(spent).prefix(3).enumerated().map { index, item in
+        guard sum > 0 else { return Reply(noExpenses(period)) }
+        let ranking = ranking(spent)
+        let rows = ranking.prefix(3).enumerated().map { index, item in
             "\(index + 1). \(item.category.rawValue): \(money(item.total)) (\(percent(item.total / sum)))"
         }
-        return "Nejvíc peněz šlo \(period.label) sem:\n\n\(rows.joined(separator: "\n"))\n\nCelkem: \(money(sum))."
+        let title = "Nejvíc peněz šlo \(period.label) sem:"
+        return Reply(
+            "\(title)\n\n\(rows.joined(separator: "\n"))\n\nCelkem: \(money(sum)).",
+            breakdown: AssistantBreakdown(title: title, total: sum, slices: ranking.map { item in
+                AssistantBreakdown.Slice(
+                    category: item.category,
+                    total: item.total,
+                    share: item.total / sum,
+                    entries: spent.filter { $0.category == item.category }.sorted { $0.amount > $1.amount }
+                )
+            })
+        )
     }
 
     private func categoryAnswer(_ category: ExpenseCategory, _ period: Period) -> String {
@@ -237,5 +262,33 @@ struct AssistantEngine {
 
     private func percent(_ value: Double) -> String {
         "\(Int((value * 100).rounded()))\u{00A0}%"
+    }
+}
+
+/// Rozpad výdajů do kategorií, od největší.
+struct AssistantBreakdown: Equatable {
+    struct Slice: Identifiable, Equatable {
+        let category: ExpenseCategory
+        let total: Double
+        /// Podíl na celku, 0 až 1.
+        let share: Double
+        /// Výdaje kategorie od nejdražšího.
+        let entries: [Expense]
+
+        var id: ExpenseCategory { category }
+    }
+
+    let title: String
+    let total: Double
+    let slices: [Slice]
+
+    /// Kategorie na daném místě prstence; 0 i 1 jsou nahoře, dál po směru hodin.
+    func category(at position: Double) -> ExpenseCategory? {
+        var end = 0.0
+        for slice in slices {
+            end += slice.share
+            if position < end { return slice.category }
+        }
+        return slices.last?.category
     }
 }
