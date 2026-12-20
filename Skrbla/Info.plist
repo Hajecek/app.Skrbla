@@ -7,7 +7,7 @@
 		<key>UIColorName</key>
 		<string>LaunchBackground</string>
 		<key>UIImageName</key>
-		<string>LaunchMascot</string>
+		<string>SplashMascot</string>
 	</dict>
 	<key>FirebaseAppDelegateProxyEnabled</key>
 	<false/>

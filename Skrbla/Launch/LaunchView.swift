@@ -6,6 +6,11 @@
 //  Maskot začíná přesně tam, kde ho ukazuje systémová úvodní obrazovka
 //  (UILaunchScreen v Info.plist), takže start naváže bez probliknutí.
 //
+//  Obrázek pro systém (SplashMascot@2x/@3x.png vedle tohoto souboru) je schválně volný soubor,
+//  ne položka v Assets. Systém si katalog assetů pamatuje z dřívější instalace a nový obrázek
+//  v něm po aktualizaci nenajde: úvod by byl prázdný a maskot by naskočil až potom, podruhé.
+//  Při změně obrázku mu dej nový název souboru, pod stejným by mohl zůstat ten starý.
+//
 
 import SwiftUI
 
@@ -19,7 +24,7 @@ struct LaunchView: View {
     /// Obrazovka se rozplynula a dá se odebrat.
     let onHidden: () -> Void
 
-    /// Velikost musí sedět s obrázkem LaunchMascot v Assets, systém ho ukazuje uprostřed.
+    /// Velikost musí sedět s obrázkem SplashMascot, systém ho ukazuje uprostřed.
     private static let mascotSize: CGFloat = 140
     /// O kolik je avatar nad středem obrazovky, kde stojí uvítání.
     private static let avatarLift: CGFloat = 96
