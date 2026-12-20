@@ -24,6 +24,7 @@ struct HomeView: View {
     @State private var selectedPocket: Int? = 0
     @State private var selectedFeature: Int? = 0
     @State private var isShowingSettings = false
+    @State private var isShowingTransactions = false
     /// 1 nahoře, 0 po odscrollování; podle toho mizí vlny na pozadí.
     @State private var backgroundVisibility: CGFloat = 1
     @State private var pull = HomePull()
@@ -107,6 +108,8 @@ struct HomeView: View {
             .background { pageBackground }
             .toolbarVisibility(.hidden, for: .navigationBar)
             .navigationDestination(isPresented: $isShowingSettings) { SettingsView() }
+            .navigationDestination(isPresented: $isShowingTransactions) { TransactionsView() }
+            .enablesEdgeSwipeBack()
         }
     }
 
@@ -332,7 +335,7 @@ struct HomeView: View {
                 }
 
                 Button {
-                    selectAppTab?(.history)
+                    isShowingTransactions = true
                 } label: {
                     Text("Zobrazit vše")
                         .font(.body.weight(.medium))
