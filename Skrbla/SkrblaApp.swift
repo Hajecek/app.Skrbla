@@ -33,7 +33,7 @@ struct SkrblaApp: App {
 
     /// Zámek chrání až hotový účet. Přihlášení a onboarding nic soukromého neukazují.
     private var isLocked: Bool {
-        authState.isLoggedIn && hasCompletedOnboarding && !sessionUnlock.isUnlocked
+        authState.isLoggedIn && hasCompletedOnboarding && sessionUnlock.needsVerification
     }
 
     private var preferredColorScheme: ColorScheme? {
@@ -100,6 +100,7 @@ struct SkrblaApp: App {
             .environment(\.launchCoverShown, isLocked || showsCover)
             .environment(\.pendingAdd, $pendingAdd)
             .onAppear {
+                if !authState.isLoggedIn { sessionUnlock.lock(needsVerification: false) }
                 LiveActivityManager.shared.start(store: .shared, isSignedIn: authState.isLoggedIn)
             }
             .onChange(of: authState.isLoggedIn) { _, isLoggedIn in
@@ -108,7 +109,7 @@ struct SkrblaApp: App {
                     // Kdo se právě přihlásil, nemusí se hned ověřovat znovu.
                     sessionUnlock.unlock()
                 } else {
-                    sessionUnlock.lock()
+                    sessionUnlock.lock(needsVerification: false)
                 }
             }
             .onChange(of: scenePhase) { _, newPhase in
@@ -121,7 +122,7 @@ struct SkrblaApp: App {
                     if let at = backgroundedAt, Date().timeIntervalSince(at) >= lockDelay {
                         backgroundedAt = nil
                         coverID += 1
-                        sessionUnlock.lock()
+                        sessionUnlock.lock(needsVerification: authState.isLoggedIn)
                     }
                     if newPhase == .active { backgroundedAt = nil }
                 default:

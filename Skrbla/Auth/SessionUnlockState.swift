@@ -8,12 +8,17 @@ import SwiftUI
 
 final class SessionUnlockState: ObservableObject {
     @Published private(set) var isUnlocked: Bool = false
+    /// Obsah se smí ukázat až po ověření. Po odhlášení není co chránit, takže další přihlášení
+    /// nenarazí na zámek ani na okamžik, než se zavolá `unlock()`.
+    @Published private(set) var needsVerification: Bool = true
 
     func unlock() {
+        needsVerification = false
         isUnlocked = true
     }
 
-    func lock() {
+    func lock(needsVerification: Bool) {
+        self.needsVerification = needsVerification
         isUnlocked = false
     }
 }
