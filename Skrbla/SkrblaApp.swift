@@ -24,6 +24,8 @@ struct SkrblaApp: App {
     /// Každé zamčení dostane novou obrazovku, aby nezdědila stav té rozplynuté.
     @State private var coverID = 0
     @State private var backgroundedAt: Date?
+    /// Tlačítko Přidat v živé aktivitě, čeká na odemčení.
+    @State private var pendingAdd = false
     @Environment(\.scenePhase) private var scenePhase
 
     /// Po kolika sekundách na pozadí se aplikace zamkne.
@@ -83,6 +85,10 @@ struct SkrblaApp: App {
             .animation(.easeInOut(duration: 0.25), value: authState.isLoggedIn)
             .animation(.easeInOut(duration: 0.25), value: hasCompletedOnboarding)
             .onOpenURL { url in
+                if url == SkrblaLink.add {
+                    pendingAdd = true
+                    return
+                }
                 guard FirebaseApp.app() != nil else { return }
                 _ = Auth.auth().canHandle(url)
             }
@@ -92,19 +98,24 @@ struct SkrblaApp: App {
             .environmentObject(FinanceStore.shared)
             .environment(\.sessionUnlocked, sessionUnlock.isUnlocked)
             .environment(\.launchCoverShown, isLocked || showsCover)
+            .environment(\.pendingAdd, $pendingAdd)
+            .onAppear {
+                LiveActivityManager.shared.start(store: .shared, isSignedIn: authState.isLoggedIn)
+            }
             .onChange(of: authState.isLoggedIn) { _, isLoggedIn in
+                LiveActivityManager.shared.setSignedIn(isLoggedIn)
                 if isLoggedIn {
                     // Kdo se právě přihlásil, nemusí se hned ověřovat znovu.
                     sessionUnlock.unlock()
                 } else {
                     sessionUnlock.lock()
-                    LiveActivityManager.shared.endActivity()
                 }
             }
             .onChange(of: scenePhase) { _, newPhase in
                 switch newPhase {
                 case .background:
                     backgroundedAt = Date()
+                    LiveActivityManager.shared.appMovedToBackground()
                 case .inactive, .active:
                     // Při návratu jde scéna přes inactive, zamknout se má dřív, než je obsah vidět.
                     if let at = backgroundedAt, Date().timeIntervalSince(at) >= lockDelay {

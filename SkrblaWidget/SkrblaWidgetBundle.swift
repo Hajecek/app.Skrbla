@@ -13,6 +13,6 @@ struct SkrblaWidgetBundle: WidgetBundle {
     var body: some Widget {
         SkrblaWidget()
         SkrblaWidgetControl()
-        SkrblaWidgetLiveActivity()
+        DailyLimitLiveActivity()
     }
 }

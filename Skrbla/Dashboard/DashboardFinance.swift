@@ -186,9 +186,10 @@ final class DashboardFinance {
         expenses.filter { $0.kind == .expense && calendar.isDate($0.date, inSameDayAs: now) }
     }
 
-    var todaySpent: Double {
-        todayEntries.filter { !$0.isExcludedFromAnalytics }.reduce(0) { $0 + $1.amount }
-    }
+    /// Dnešní výdaje, které se počítají do limitu.
+    var todayCounted: [Expense] { todayEntries.filter { !$0.isExcludedFromAnalytics } }
+
+    var todaySpent: Double { todayCounted.reduce(0) { $0 + $1.amount } }
 
     /// Kolik na dnešek vycházelo, než se dnes začalo utrácet.
     var todayLimit: Double? {
