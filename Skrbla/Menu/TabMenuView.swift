@@ -108,7 +108,7 @@ struct TabMenuView: View {
             .environment(\.setExpenseHiddenFromHome, setHiddenFromHome)
             .environment(\.expenseSwipe, expenseSwipe)
             .sensoryFeedback(.success, trigger: undoID)
-            // Z ovládacího prvku se jde rovnou do přidání, ale až po odemčení.
+            // Z ovládacího prvku i živé aktivity se jde rovnou do přidání, ale až po odemčení.
             .onChange(of: pendingAdd.wrappedValue && !launchCoverShown, initial: true) { _, isReady in
                 guard isReady else { return }
                 pendingAdd.wrappedValue = false

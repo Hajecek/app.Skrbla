@@ -27,6 +27,8 @@ struct SettingsView: View {
     @Environment(\.colorScheme) private var colorScheme
     @AppStorage("settings.appearance.mode") private var appearanceRaw: String = AppearanceMode.system.rawValue
     @AppStorage("settings.notifications.general") private var notificationsGeneral = true
+    @AppStorage(LiveActivityManager.enabledKey) private var liveActivity = true
+    @AppStorage(LiveActivityManager.hidesAmountsKey) private var liveActivityHidesAmounts = false
     @State private var budgetText = ""
     @State private var showClearConfirm = false
 
@@ -102,6 +104,26 @@ struct SettingsView: View {
                 Text("Oznámení")
             } footer: {
                 Text("Push funguje s reálným APNS tokenem (fyzické zařízení). Token zkopíruj do Firebase Console → Messaging → Send test message.")
+            }
+
+            Section {
+                Toggle(isOn: $liveActivity) {
+                    Label("Denní limit", systemImage: "gauge.with.needle")
+                }
+                .onChange(of: liveActivity) { _, isOn in
+                    LiveActivityManager.shared.settingsChanged(startsNow: isOn)
+                }
+                Toggle(isOn: $liveActivityHidesAmounts) {
+                    Label("Skrýt částky", systemImage: "eye.slash")
+                }
+                .disabled(!liveActivity)
+                .onChange(of: liveActivityHidesAmounts) {
+                    LiveActivityManager.shared.settingsChanged()
+                }
+            } header: {
+                Text("Živé aktivity")
+            } footer: {
+                Text("Po prvním výdaji dne ukáže na zamčené obrazovce a v Dynamic Islandu, kolik z denního limitu zbývá. Potřebuje nastavený rozpočet. Se skrytými částkami uvidíš jen procenta.")
             }
 
             Section {

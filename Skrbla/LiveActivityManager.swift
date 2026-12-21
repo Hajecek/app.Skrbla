@@ -2,83 +2,197 @@
 //  LiveActivityManager.swift
 //  Skrbla
 //
-//  Created by Michal Hájek on 15.09.2025.
+//  Živá aktivita s denním limitem. Začne prvním výdajem dne a drží se dat z `FinanceStore`.
 //
 
 import ActivityKit
-import Foundation
+import Combine
+import UIKit
 
-// SkrblaWidgetAttributes — stejná definice je i ve widget extension
-// (ActivityKit vyžaduje typ v obou procesech).
+extension DailyLimitAttributes.ContentState {
+    /// Nil, když není nastavený rozpočet nebo se dnes ještě neutrácelo.
+    @MainActor
+    init?(finance: DashboardFinance, hidesAmounts: Bool) {
+        let entries = finance.todayCounted
+        guard let limit = finance.todayLimit, let last = entries.max(by: { $0.date < $1.date }) else { return nil }
 
-struct SkrblaWidgetAttributes: ActivityAttributes {
-    public struct ContentState: Codable, Hashable {
-        var currentAmount: Double
-        var monthlyGoal: Double
-        var lastTransaction: String
-        var lastTransactionAmount: Double
-        var isPositive: Bool
-        var category: String
+        var totals: [ExpenseCategory: Double] = [:]
+        var buckets = Array(repeating: 0.0, count: Self.bucketCount)
+        for entry in entries {
+            totals[entry.category, default: 0] += entry.amount
+            let hour = AnalyticsPeriod.calendar.component(.hour, from: entry.date)
+            buckets[hour * Self.bucketCount / 24] += entry.amount
+        }
+
+        self.init(
+            limit: limit,
+            spent: finance.todaySpent,
+            slices: ExpenseCategory.allCases.compactMap { category in
+                totals[category].map { Slice(category: category, amount: $0) }
+            },
+            buckets: buckets,
+            // Celý obsah aktivity se musí vejít do 4 kB.
+            lastTitle: String(last.title.prefix(60)),
+            lastAmount: last.amount,
+            lastCategory: last.category,
+            hidesAmounts: hidesAmounts
+        )
     }
-
-    var name: String
 }
 
 @MainActor
 final class LiveActivityManager {
     static let shared = LiveActivityManager()
-    
-    private var currentActivity: Activity<SkrblaWidgetAttributes>?
-    
+
+    static let enabledKey = "settings.liveActivity.enabled"
+    static let hidesAmountsKey = "settings.liveActivity.hidesAmounts"
+
+    /// Systém aktivitu po 8 hodinách ukončí. Další výdaj ji proto po téhle době založí znovu.
+    private static let renewAfter: TimeInterval = 4 * 3600
+
+    private var store: FinanceStore?
+    private var subscription: AnyCancellable?
+    private var isSignedIn = false
+    private var knownEntries: Set<UUID> = []
+    /// Změna čeká, až uživatel odejde z aplikace. Dřív aktivitu nevidí a o animaci by přišel.
+    private var pending: DailyLimitAttributes.ContentState?
+
     private init() {}
-    
-    func startActivity() {
-        // Definujeme počáteční stav
-        let initialState = SkrblaWidgetAttributes.ContentState(
-            currentAmount: 12500.0,
-            monthlyGoal: 20000.0,
-            lastTransaction: "Nákup v obchodě",
-            lastTransactionAmount: 250.0,
-            isPositive: false,
-            category: "Potraviny"
-        )
-        
-        // Fixní atributy
-        let attributes = SkrblaWidgetAttributes(name: "Skrbla")
-        
+
+    private var activity: Activity<DailyLimitAttributes>? {
+        Activity<DailyLimitAttributes>.activities.first {
+            $0.activityState == .active || $0.activityState == .stale
+        }
+    }
+
+    private var isEnabled: Bool {
+        UserDefaults.standard.object(forKey: Self.enabledKey) as? Bool ?? true
+    }
+
+    func start(store: FinanceStore, isSignedIn: Bool) {
+        guard subscription == nil else { return }
+        self.store = store
+        self.isSignedIn = isSignedIn
+        knownEntries = Set(DashboardFinance(store: store).todayCounted.map(\.id))
+        let newDay = NotificationCenter.default.publisher(for: .NSCalendarDayChanged).map { _ in }
+        subscription = store.objectWillChange.map { _ in }
+            .merge(with: newDay)
+            // `objectWillChange` přijde ještě před změnou.
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.sync() }
+        sync()
+    }
+
+    func setSignedIn(_ isSignedIn: Bool) {
+        self.isSignedIn = isSignedIn
+        sync()
+    }
+
+    /// Po změně v nastavení. Zapnutí aktivitu ukáže hned, pokud už se dnes utrácelo.
+    func settingsChanged(startsNow: Bool = false) {
+        sync(startsNow: startsNow)
+        // Skrytí částek nečeká na odchod z aplikace, jinak by částka na okamžik probleskla.
+        if let state = pending, let activity, state.hidesAmounts != activity.content.state.hidesAmounts {
+            pending = nil
+            Task { await activity.update(Self.content(state, day: activity.attributes.day)) }
+        }
+    }
+
+    private func sync(startsNow: Bool = false) {
+        guard let store else { return }
+        let finance = DashboardFinance(store: store)
+        let entries = Set(finance.todayCounted.map(\.id))
+        let hasNewEntry = !entries.isSubset(of: knownEntries)
+        knownEntries = entries
+
+        let hidesAmounts = UserDefaults.standard.bool(forKey: Self.hidesAmountsKey)
+        guard isSignedIn, isEnabled,
+              let state = DailyLimitAttributes.ContentState(finance: finance, hidesAmounts: hidesAmounts)
+        else {
+            endAll()
+            return
+        }
+
+        let day = AnalyticsPeriod.calendar.startOfDay(for: finance.now)
+        let current = activity
+        let isToday = current?.attributes.day == day
+        if let current, isToday {
+            let isOld = finance.now.timeIntervalSince(current.attributes.startedAt) > Self.renewAfter
+            if isOld, hasNewEntry {
+                request(current.content.state, day: day)
+            }
+            pending = state
+        } else if hasNewEntry || startsNow {
+            request(state.emptied, day: day)
+            pending = state
+        } else {
+            // Aktivitu z minulého dne, nebo tu, kterou uživatel zavřel, samotné otevření aplikace nevrací.
+            endAll()
+        }
+    }
+
+    private func request(_ state: DailyLimitAttributes.ContentState, day: Date) {
+        endAll()
+        guard ActivityAuthorizationInfo().areActivitiesEnabled else { return }
         do {
-            currentActivity = try Activity.request(
-                attributes: attributes,
-                contentState: initialState,
-                pushType: nil // Lokální update (ne přes push)
+            _ = try Activity.request(
+                attributes: DailyLimitAttributes(day: day, startedAt: Date()),
+                content: Self.content(state, day: day)
             )
-            print("✅ Live Aktivita spuštěna: \(String(describing: currentActivity?.id))")
         } catch {
-            print("❌ Nepodařilo se spustit Live Aktivitu: \(error)")
+            print("Živou aktivitu se nepodařilo spustit: \(error)")
         }
     }
-    
-    func updateActivity(currentAmount: Double, lastTransaction: String, amount: Double, isPositive: Bool, category: String) {
+
+    /// Pošle poslední změnu ve chvíli, kdy je aktivita vidět, aby se čísla a pruh pohnuly před očima.
+    func appMovedToBackground() {
+        guard let state = pending, let activity else { return }
+        pending = nil
+        let shown = activity.content.state
+        guard state != shown else { return }
+
+        let application = UIApplication.shared
+        var task = UIBackgroundTaskIdentifier.invalid
+        let finish = {
+            guard task != .invalid else { return }
+            application.endBackgroundTask(task)
+            task = .invalid
+        }
+        task = application.beginBackgroundTask(expirationHandler: finish)
+
         Task {
-            let updatedState = SkrblaWidgetAttributes.ContentState(
-                currentAmount: currentAmount,
-                monthlyGoal: 20000.0,
-                lastTransaction: lastTransaction,
-                lastTransactionAmount: amount,
-                isPositive: isPositive,
-                category: category
+            // Dynamic Island se musí nejdřív objevit.
+            try? await Task.sleep(for: .seconds(0.9))
+            await activity.update(
+                Self.content(state, day: activity.attributes.day),
+                alertConfiguration: Self.alert(from: shown, to: state)
             )
-            
-            await currentActivity?.update(using: updatedState)
-            print("🔄 Aktivita aktualizována")
+            finish()
         }
     }
-    
-    func endActivity() {
-        Task {
-            await currentActivity?.end(dismissalPolicy: .immediate)
-            print("🛑 Aktivita ukončena")
-            currentActivity = nil
+
+    /// Upozorní jen jednou, ve chvíli překročení.
+    static func alert(
+        from old: DailyLimitAttributes.ContentState, to new: DailyLimitAttributes.ContentState
+    ) -> AlertConfiguration? {
+        guard new.isOver, !old.isOver else { return nil }
+        return AlertConfiguration(
+            title: "Denní limit je vyčerpaný",
+            body: "Dnešní výdaje jsou přes limit.",
+            sound: .default
+        )
+    }
+
+    private static func content(
+        _ state: DailyLimitAttributes.ContentState, day: Date
+    ) -> ActivityContent<DailyLimitAttributes.ContentState> {
+        ActivityContent(state: state, staleDate: AnalyticsPeriod.calendar.date(byAdding: .day, value: 1, to: day))
+    }
+
+    private func endAll() {
+        pending = nil
+        for activity in Activity<DailyLimitAttributes>.activities {
+            Task { await activity.end(nil, dismissalPolicy: .immediate) }
         }
     }
 }

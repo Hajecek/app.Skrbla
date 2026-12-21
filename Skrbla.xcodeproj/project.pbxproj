@@ -90,6 +90,13 @@
 			);
 			target = 07906B612E723CE300F865B6 /* SkrblaWidgetExtension */;
 		};
+		07B2D0022F9A00010000F001 /* Exceptions for "SkrblaWidget" folder in "Skrbla" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				DailyLimitAttributes.swift,
+			);
+			target = 071DF5482E5D9D0D00927A7B /* Skrbla */;
+		};
 /* End PBXFileSystemSynchronizedBuildFileExceptionSet section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -116,6 +123,7 @@
 			isa = PBXFileSystemSynchronizedRootGroup;
 			exceptions = (
 				07906B7C2E723CE500F865B6 /* Exceptions for "SkrblaWidget" folder in "SkrblaWidgetExtension" target */,
+				07B2D0022F9A00010000F001 /* Exceptions for "SkrblaWidget" folder in "Skrbla" target */,
 			);
 			path = SkrblaWidget;
 			sourceTree = "<group>";
