@@ -57,6 +57,12 @@ private struct ExpenseRowActions: ViewModifier {
     @State private var dragStart: CGFloat = 0
     @State private var rowWidth: CGFloat = 0
     @State private var isPastDelete = false
+    @State private var lastFrame = LastFrame()
+
+    /// Poslední poloha řádku. Třída, aby posun stránky řádky nepřekresloval.
+    private final class LastFrame {
+        var value: CGRect?
+    }
 
     private static let buttonWidth: CGFloat = 72
     private static let spacing: CGFloat = 8
@@ -96,6 +102,7 @@ private struct ExpenseRowActions: ViewModifier {
             .clipped()
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
                 rowWidth = frame.width
+                lastFrame.value = frame
                 swipe?.setFrame(frame, for: expense.id)
             }
             .onDisappear { swipe?.setFrame(nil, for: expense.id) }
@@ -107,6 +114,8 @@ private struct ExpenseRowActions: ViewModifier {
             ))
             // Řádek vrácený přes Zpět může dostat svůj starý stav, i s odsunutím při mazání.
             .onAppear {
+                // Po návratu z jiné záložky se poloha nezměnila, sama by se znovu neohlásila.
+                if let frame = lastFrame.value { swipe?.setFrame(frame, for: expense.id) }
                 offset = 0
                 isPastDelete = false
             }
