@@ -22,27 +22,13 @@ struct DailyLimitLiveActivity: Widget {
         } dynamicIsland: { context in
             let state = context.state
             return DynamicIsland {
-                DynamicIslandExpandedRegion(.leading, priority: 1) {
-                    LimitHeadline(state: state, isStale: context.isStale, size: 28)
-                        // Oblast vedle kamery je úzká, číslo ale leží až pod ní.
-                        .fixedSize()
-                        .padding(.leading, 6)
-                }
-                DynamicIslandExpandedRegion(.trailing) {
-                    MoodyMascot(mood: state.mood(isStale: context.isStale), pose: state.pose, size: 58)
-                        .padding(.trailing, 10)
-                }
+                // Jediná oblast přes celou šířku, scéna z ní sahá nahoru až ke kameře.
                 DynamicIslandExpandedRegion(.bottom) {
-                    VStack(spacing: 6) {
-                        LimitBar(state: state)
-                        LastExpenseRow(state: state, height: 28)
-                    }
-                    .padding(.horizontal, 6)
-                    // Ostrov má nejvýš 160 bodů, bez toho by spodní řádek uřízly rohy.
-                    .padding(.top, -10)
+                    LimitCard(state: state, isStale: context.isStale, isIsland: true)
+                        .padding(.top, -LimitCard.cameraHeight)
                 }
             } compactLeading: {
-                MoodyMascot(mood: state.mood(isStale: context.isStale), pose: state.pose, size: 26)
+                LimitRing(state: state, isStale: context.isStale)
             } compactTrailing: {
                 Text(state.compactText)
                     .font(.system(size: 15, weight: .semibold, design: .rounded))
@@ -53,10 +39,11 @@ struct DailyLimitLiveActivity: Widget {
                     .minimumScaleFactor(0.7)
                     .accessibilityLabel(state.spokenText)
             } minimal: {
-                LimitRing(state: state)
-                    .frame(width: 23, height: 23)
+                LimitRing(state: state, isStale: context.isStale)
                     .accessibilityLabel(state.spokenText)
             }
+            // Barva až k okraji ostrovu.
+            .contentMargins(.all, 0, for: .expanded)
             .widgetURL(SkrblaLink.home)
             .keylineTint(state.tint)
         }
@@ -111,16 +98,20 @@ private extension Animation {
 private struct LimitCard: View {
     let state: LimitState
     let isStale: Bool
+    var isIsland = false
+
+    static let cameraHeight: CGFloat = 37
     @Environment(\.isLuminanceReduced) private var isLuminanceReduced
 
     var body: some View {
         let mood = state.mood(isStale: isStale)
         VStack(alignment: .leading, spacing: 5) {
-            LimitHeadline(state: state, isStale: isStale, size: 34, color: .white)
-            LimitBar(state: state, track: .black.opacity(0.35))
-            LastExpenseRow(state: state, color: .white)
+            LimitHeadline(state: state, isStale: isStale)
+            LimitBar(state: state)
+            LastExpenseRow(state: state)
         }
-        .padding(.leading, 16)
+        // Ostrov má kulatější rohy.
+        .padding(.leading, isIsland ? 26 : 16)
         .padding(.vertical, 13)
         // Vpravo je místo pro maskota.
         .padding(.trailing, 178)
@@ -131,8 +122,16 @@ private struct LimitCard: View {
                 ZStack {
                     // Na ztlumeném displeji by barevná plocha svítila zbytečně.
                     if !isLuminanceReduced { MascotScene(mood: mood, frame: state.pose) }
+                    // Podklad ostrovu je vždycky černý, bez přechodu by kamera ve scéně tvořila díru.
+                    if isIsland {
+                        LinearGradient(
+                            stops: [.init(color: .black, location: 0.22), .init(color: .clear, location: 0.52)],
+                            startPoint: .top, endPoint: .bottom
+                        )
+                    }
                     MoodyMascot(mood: mood, pose: state.pose, size: spot.size)
-                        .position(x: spot.x, y: spot.y)
+                        // Spodek scény v ostrovu zakrývá jeho rámeček.
+                        .position(x: spot.x, y: spot.y - (isIsland ? 9 : 0))
                 }
             }
         }
@@ -155,20 +154,17 @@ private struct MoodyMascot: View {
 private struct LimitHeadline: View {
     let state: LimitState
     let isStale: Bool
-    let size: CGFloat
-    /// Bez barvy se bere barva stavu, ta patří na černou.
-    var color: Color?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             Text(state.label(isStale: isStale))
                 .font(.system(size: 14, weight: .medium))
-                .foregroundStyle((color ?? state.tint).opacity(color == nil ? 0.75 : 0.9))
+                .foregroundStyle(.white.opacity(0.9))
                 .contentTransition(.opacity)
             Text(state.headlineText)
-                .font(.system(size: size, weight: .medium, design: .rounded))
+                .font(.system(size: 34, weight: .medium, design: .rounded))
                 .monospacedDigit()
-                .foregroundStyle(color ?? state.tint)
+                .foregroundStyle(.white)
                 .contentTransition(.numericText(value: state.hidesAmounts ? state.share : state.remaining))
                 .minimumScaleFactor(0.55)
         }
@@ -183,7 +179,6 @@ private struct LimitHeadline: View {
 /// Útrata poskládaná z kategorií. Dráha je celý limit, po překročení celá útrata a limit na ní označí ryska.
 private struct LimitBar: View {
     let state: LimitState
-    var track: Color?
 
     private static let height: CGFloat = 16
     private static let knob: CGFloat = 26
@@ -195,7 +190,7 @@ private struct LimitBar: View {
             let end = width * min(state.spent / total, 1)
             ZStack(alignment: .leading) {
                 Capsule()
-                    .fill(track ?? state.tint.opacity(0.24))
+                    .fill(.black.opacity(0.35))
 
                 // Všechny kategorie jsou tu pořád, jen s nulovou šířkou. Nová tak z nuly vyroste.
                 HStack(spacing: 0) {
@@ -241,9 +236,8 @@ private struct LimitBar: View {
 
 private struct LastExpenseRow: View {
     let state: LimitState
-    var height: CGFloat = 32
-    /// Na barevné kartě vedle maskota zbývá místo jen na plus.
-    var color: Color?
+
+    private static let height: CGFloat = 32
 
     var body: some View {
         HStack(spacing: 10) {
@@ -253,7 +247,7 @@ private struct LastExpenseRow: View {
                     .foregroundStyle(.white)
                 Text(state.hidesAmounts ? state.lastCategory.rawValue : "− \(LimitState.money(state.lastAmount))")
                     .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(.white.opacity(color == nil ? 0.6 : 0.85))
+                    .foregroundStyle(.white.opacity(0.85))
             }
             .lineLimit(1)
             // Nový výdaj starý vystrčí nahoru.
@@ -263,22 +257,17 @@ private struct LastExpenseRow: View {
             Spacer(minLength: 0)
 
             Link(destination: SkrblaLink.add) {
-                Group {
-                    if color == nil {
-                        Label("Přidat", systemImage: "plus")
-                    } else {
-                        Image(systemName: "plus")
-                    }
-                }
-                .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(color ?? state.tint)
-                .padding(.horizontal, 16)
-                .frame(height: height)
-                .background((color ?? state.tint).opacity(0.22), in: .capsule)
+                // Vedle maskota zbývá místo jen na plus.
+                Image(systemName: "plus")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 16)
+                    .frame(height: Self.height)
+                    .background(.white.opacity(0.22), in: .capsule)
             }
             .accessibilityLabel("Přidat výdaj")
         }
-        .frame(height: height)
+        .frame(height: Self.height)
         .clipped()
         .animation(.limit, value: state)
     }
@@ -286,23 +275,31 @@ private struct LastExpenseRow: View {
 
 // MARK: - Kroužek
 
+/// Maskot v barvách své nálady, prstenec kolem ukazuje vyčerpanou část limitu.
 private struct LimitRing: View {
     let state: LimitState
+    let isStale: Bool
 
     var body: some View {
+        let mood = state.mood(isStale: isStale)
         ZStack {
             Circle()
-                .stroke(state.tint.opacity(0.3), lineWidth: 3)
+                .fill(LinearGradient(colors: mood.skyColors, startPoint: .top, endPoint: .bottom))
+                .overlay {
+                    MoodyMascot(mood: mood, pose: state.pose, size: 19)
+                        .offset(y: 2)
+                }
+                .clipShape(Circle())
+                .padding(2.5)
+            Circle()
+                .stroke(state.tint.opacity(0.3), lineWidth: 2)
             Circle()
                 .trim(from: 0, to: min(state.share, 1))
-                .stroke(state.tint, style: StrokeStyle(lineWidth: 3, lineCap: .round))
+                .stroke(state.tint, style: StrokeStyle(lineWidth: 2, lineCap: .round))
                 .rotationEffect(.degrees(-90))
-            Image(systemName: state.isOver ? "exclamationmark" : state.lastCategory.systemImage)
-                .font(.system(size: 9, weight: .bold))
-                .foregroundStyle(state.tint)
-                .contentTransition(.symbolEffect(.replace))
         }
-        .padding(1.5)
+        .padding(1)
+        .frame(width: 27, height: 27)
         .animation(.limit, value: state)
         .accessibilityHidden(true)
     }
