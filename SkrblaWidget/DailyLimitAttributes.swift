@@ -16,19 +16,22 @@ struct DailyLimitAttributes: ActivityAttributes {
             var amount: Double
         }
 
-        /// Den je v grafu rozdělený po dvou hodinách.
-        static let bucketCount = 12
-
         var limit: Double
         var spent: Double
         /// Dnešní útrata po kategoriích.
         var slices: [Slice]
-        var buckets: [Double]
         var lastTitle: String
         var lastAmount: Double
         var lastCategory: ExpenseCategory
         /// Místo korun jsou vidět jen procenta.
         var hidesAmounts: Bool
+        /// Došel celý měsíční rozpočet.
+        var isBroke = false
+        /// Snímek pohybu maskota, 0 je klid.
+        var pose = 0
+
+        /// Krátká scénka po výdaji. Systém sám nic nepřehrává, každou pózu musí poslat aplikace.
+        static let reaction = [1, 3, 1, 0]
 
         var remaining: Double { limit - spent }
         var isOver: Bool { spent > limit }
@@ -42,12 +45,23 @@ struct DailyLimitAttributes: ActivityAttributes {
             slices.first { $0.category == category }?.amount ?? 0
         }
 
+        /// Prošlá aktivita patří včerejšku, maskot u ní spí.
+        func mood(isStale: Bool) -> MascotMood {
+            isStale ? .asleep : .awake(spent: spent, limit: limit, isBroke: isBroke)
+        }
+
+        func posed(_ pose: Int) -> ContentState {
+            var state = self
+            state.pose = pose
+            return state
+        }
+
         /// Začátek dne: z téhle podoby se první výdaj rozjede animací.
         var emptied: ContentState {
             var state = self
             state.spent = 0
             state.slices = []
-            state.buckets = Array(repeating: 0, count: Self.bucketCount)
+            state.isBroke = false
             return state
         }
     }

@@ -17,11 +17,8 @@ extension DailyLimitAttributes.ContentState {
         guard let limit = finance.todayLimit, let last = entries.max(by: { $0.date < $1.date }) else { return nil }
 
         var totals: [ExpenseCategory: Double] = [:]
-        var buckets = Array(repeating: 0.0, count: Self.bucketCount)
         for entry in entries {
             totals[entry.category, default: 0] += entry.amount
-            let hour = AnalyticsPeriod.calendar.component(.hour, from: entry.date)
-            buckets[hour * Self.bucketCount / 24] += entry.amount
         }
 
         self.init(
@@ -30,12 +27,12 @@ extension DailyLimitAttributes.ContentState {
             slices: ExpenseCategory.allCases.compactMap { category in
                 totals[category].map { Slice(category: category, amount: $0) }
             },
-            buckets: buckets,
             // Celý obsah aktivity se musí vejít do 4 kB.
             lastTitle: String(last.title.prefix(60)),
             lastAmount: last.amount,
             lastCategory: last.category,
-            hidesAmounts: hidesAmounts
+            hidesAmounts: hidesAmounts,
+            isBroke: finance.monthSpent >= finance.monthlyBudget
         )
     }
 }
@@ -56,6 +53,8 @@ final class LiveActivityManager {
     private var knownEntries: Set<UUID> = []
     /// Změna čeká, až uživatel odejde z aplikace. Dřív aktivitu nevidí a o animaci by přišel.
     private var pending: DailyLimitAttributes.ContentState?
+    /// Rozehraná scénka maskota. Novější stav ji musí zrušit, jinak by ho přepsala starým.
+    private var reaction: Task<Void, Never>?
 
     private init() {}
 
@@ -94,6 +93,7 @@ final class LiveActivityManager {
         // Skrytí částek nečeká na odchod z aplikace, jinak by částka na okamžik probleskla.
         if let state = pending, let activity, state.hidesAmounts != activity.content.state.hidesAmounts {
             pending = nil
+            reaction?.cancel()
             Task { await activity.update(Self.content(state, day: activity.attributes.day)) }
         }
     }
@@ -149,7 +149,8 @@ final class LiveActivityManager {
         guard let state = pending, let activity else { return }
         pending = nil
         let shown = activity.content.state
-        guard state != shown else { return }
+        guard state != shown.posed(0) else { return }
+        reaction?.cancel()
 
         let application = UIApplication.shared
         var task = UIBackgroundTaskIdentifier.invalid
@@ -160,14 +161,17 @@ final class LiveActivityManager {
         }
         task = application.beginBackgroundTask(expirationHandler: finish)
 
-        Task {
-            // Dynamic Island se musí nejdřív objevit.
-            try? await Task.sleep(for: .seconds(0.9))
-            await activity.update(
-                Self.content(state, day: activity.attributes.day),
-                alertConfiguration: Self.alert(from: shown, to: state)
-            )
-            finish()
+        reaction = Task {
+            defer { finish() }
+            for (index, pose) in DailyLimitAttributes.ContentState.reaction.enumerated() {
+                // Dynamic Island se musí nejdřív objevit, další pózy čekají na konec té předchozí.
+                try? await Task.sleep(for: .seconds(index == 0 ? 0.9 : 1.1))
+                guard !Task.isCancelled else { return }
+                await activity.update(
+                    Self.content(state.posed(pose), day: activity.attributes.day),
+                    alertConfiguration: index == 0 ? Self.alert(from: shown, to: state) : nil
+                )
+            }
         }
     }
 
@@ -191,6 +195,7 @@ final class LiveActivityManager {
 
     private func endAll() {
         pending = nil
+        reaction?.cancel()
         for activity in Activity<DailyLimitAttributes>.activities {
             Task { await activity.end(nil, dismissalPolicy: .immediate) }
         }

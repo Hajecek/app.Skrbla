@@ -16,7 +16,6 @@ struct DailyLimitLiveActivity: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: DailyLimitAttributes.self) { context in
             LimitCard(state: context.state, isStale: context.isStale)
-                .padding(16)
                 .activityBackgroundTint(.black)
                 .activitySystemActionForegroundColor(.white)
                 .widgetURL(SkrblaLink.home)
@@ -30,10 +29,8 @@ struct DailyLimitLiveActivity: Widget {
                         .padding(.leading, 6)
                 }
                 DynamicIslandExpandedRegion(.trailing) {
-                    DayChart(state: state, showsHours: false)
-                        .frame(width: 104, height: 38)
-                        .padding(.trailing, 6)
-                        .padding(.top, 4)
+                    MoodyMascot(mood: state.mood(isStale: context.isStale), pose: state.pose, size: 58)
+                        .padding(.trailing, 10)
                 }
                 DynamicIslandExpandedRegion(.bottom) {
                     VStack(spacing: 6) {
@@ -45,8 +42,7 @@ struct DailyLimitLiveActivity: Widget {
                     .padding(.top, -10)
                 }
             } compactLeading: {
-                LimitRing(state: state)
-                    .frame(width: 23, height: 23)
+                MoodyMascot(mood: state.mood(isStale: context.isStale), pose: state.pose, size: 26)
             } compactTrailing: {
                 Text(state.compactText)
                     .font(.system(size: 15, weight: .semibold, design: .rounded))
@@ -111,22 +107,48 @@ private extension Animation {
 
 // MARK: - Zamčená obrazovka
 
+/// Stejná scéna jako ve widgetu na ploše: vlevo čísla, vpravo maskot, který na výdaj zareaguje.
 private struct LimitCard: View {
     let state: LimitState
     let isStale: Bool
+    @Environment(\.isLuminanceReduced) private var isLuminanceReduced
 
     var body: some View {
-        VStack(spacing: 11) {
-            HStack(alignment: .bottom, spacing: 16) {
-                LimitHeadline(state: state, isStale: isStale, size: 36)
-                Spacer(minLength: 0)
-                DayChart(state: state, showsHours: true)
-                    .frame(width: 132, height: 54)
-            }
-            LimitBar(state: state)
-            LastExpenseRow(state: state)
+        let mood = state.mood(isStale: isStale)
+        VStack(alignment: .leading, spacing: 5) {
+            LimitHeadline(state: state, isStale: isStale, size: 34, color: .white)
+            LimitBar(state: state, track: .black.opacity(0.35))
+            LastExpenseRow(state: state, color: .white)
         }
-        .opacity(isStale ? 0.6 : 1)
+        .padding(.leading, 16)
+        .padding(.vertical, 13)
+        // Vpravo je místo pro maskota.
+        .padding(.trailing, 178)
+        .frame(height: 158)
+        .background {
+            GeometryReader { proxy in
+                let spot = MascotLayout.center(in: proxy.size)
+                ZStack {
+                    // Na ztlumeném displeji by barevná plocha svítila zbytečně.
+                    if !isLuminanceReduced { MascotScene(mood: mood, frame: state.pose) }
+                    MoodyMascot(mood: mood, pose: state.pose, size: spot.size)
+                        .position(x: spot.x, y: spot.y)
+                }
+            }
+        }
+        .clipped()
+    }
+}
+
+private struct MoodyMascot: View {
+    let mood: MascotMood
+    let pose: Int
+    let size: CGFloat
+
+    // Bez `.id` a přechodu: živá aktivita by je přehrála při každé póze a maskot by problikával.
+    var body: some View {
+        MascotCharacter(mood: mood, frame: pose, size: size)
+            .animation(.mascot, value: pose)
     }
 }
 
@@ -134,17 +156,19 @@ private struct LimitHeadline: View {
     let state: LimitState
     let isStale: Bool
     let size: CGFloat
+    /// Bez barvy se bere barva stavu, ta patří na černou.
+    var color: Color?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             Text(state.label(isStale: isStale))
                 .font(.system(size: 14, weight: .medium))
-                .foregroundStyle(state.tint.opacity(0.75))
+                .foregroundStyle((color ?? state.tint).opacity(color == nil ? 0.75 : 0.9))
                 .contentTransition(.opacity)
             Text(state.headlineText)
                 .font(.system(size: size, weight: .medium, design: .rounded))
                 .monospacedDigit()
-                .foregroundStyle(state.tint)
+                .foregroundStyle(color ?? state.tint)
                 .contentTransition(.numericText(value: state.hidesAmounts ? state.share : state.remaining))
                 .minimumScaleFactor(0.55)
         }
@@ -159,6 +183,7 @@ private struct LimitHeadline: View {
 /// Útrata poskládaná z kategorií. Dráha je celý limit, po překročení celá útrata a limit na ní označí ryska.
 private struct LimitBar: View {
     let state: LimitState
+    var track: Color?
 
     private static let height: CGFloat = 16
     private static let knob: CGFloat = 26
@@ -170,7 +195,7 @@ private struct LimitBar: View {
             let end = width * min(state.spent / total, 1)
             ZStack(alignment: .leading) {
                 Capsule()
-                    .fill(state.tint.opacity(0.24))
+                    .fill(track ?? state.tint.opacity(0.24))
 
                 // Všechny kategorie jsou tu pořád, jen s nulovou šířkou. Nová tak z nuly vyroste.
                 HStack(spacing: 0) {
@@ -212,59 +237,13 @@ private struct LimitBar: View {
     }
 }
 
-// MARK: - Graf dne
-
-/// Kdy se dnes utrácelo, sloupek za každé dvě hodiny.
-private struct DayChart: View {
-    let state: LimitState
-    let showsHours: Bool
-
-    private static let dot: CGFloat = 6
-
-    var body: some View {
-        VStack(spacing: 3) {
-            GeometryReader { proxy in
-                let top = max(state.buckets.max() ?? 0, 1)
-                HStack(alignment: .bottom, spacing: 0) {
-                    ForEach(state.buckets.indices, id: \.self) { index in
-                        let share = state.buckets[index] / top
-                        Capsule()
-                            .fill(state.tint.opacity(share > 0 ? 0.35 : 0.22))
-                            .frame(width: Self.dot, height: Self.dot + (proxy.size.height - Self.dot) * share)
-                            .overlay(alignment: .top) {
-                                Circle()
-                                    .fill(state.tint)
-                                    .frame(width: Self.dot, height: Self.dot)
-                                    .opacity(share > 0 ? 1 : 0)
-                            }
-                            .frame(maxWidth: .infinity)
-                            // Sloupky dorůstají postupně jako vlna.
-                            .animation(.limit.delay(Double(index) * 0.03), value: state)
-                    }
-                }
-                .frame(maxHeight: .infinity, alignment: .bottom)
-            }
-            if showsHours {
-                HStack {
-                    Text("0")
-                    Spacer()
-                    Text("12")
-                    Spacer()
-                    Text("24")
-                }
-                .font(.system(size: 10, weight: .medium, design: .rounded))
-                .foregroundStyle(state.tint.opacity(0.6))
-            }
-        }
-        .accessibilityHidden(true)
-    }
-}
-
 // MARK: - Poslední výdaj
 
 private struct LastExpenseRow: View {
     let state: LimitState
     var height: CGFloat = 32
+    /// Na barevné kartě vedle maskota zbývá místo jen na plus.
+    var color: Color?
 
     var body: some View {
         HStack(spacing: 10) {
@@ -274,7 +253,7 @@ private struct LastExpenseRow: View {
                     .foregroundStyle(.white)
                 Text(state.hidesAmounts ? state.lastCategory.rawValue : "− \(LimitState.money(state.lastAmount))")
                     .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(.white.opacity(0.6))
+                    .foregroundStyle(.white.opacity(color == nil ? 0.6 : 0.85))
             }
             .lineLimit(1)
             // Nový výdaj starý vystrčí nahoru.
@@ -284,12 +263,18 @@ private struct LastExpenseRow: View {
             Spacer(minLength: 0)
 
             Link(destination: SkrblaLink.add) {
-                Label("Přidat", systemImage: "plus")
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(state.tint)
-                    .padding(.horizontal, 16)
-                    .frame(height: height)
-                    .background(state.tint.opacity(0.22), in: .capsule)
+                Group {
+                    if color == nil {
+                        Label("Přidat", systemImage: "plus")
+                    } else {
+                        Image(systemName: "plus")
+                    }
+                }
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(color ?? state.tint)
+                .padding(.horizontal, 16)
+                .frame(height: height)
+                .background((color ?? state.tint).opacity(0.22), in: .capsule)
             }
             .accessibilityLabel("Přidat výdaj")
         }
@@ -326,24 +311,23 @@ private struct LimitRing: View {
 // MARK: - Náhledy
 
 private extension DailyLimitAttributes.ContentState {
-    static func sample(_ slices: [Slice], buckets: [Int: Double], last: String, hidesAmounts: Bool = false) -> Self {
+    static func sample(_ slices: [Slice], last: String, hidesAmounts: Bool = false) -> Self {
         Self(
             limit: 620, spent: slices.reduce(0) { $0 + $1.amount }, slices: slices,
-            buckets: (0..<bucketCount).map { buckets[$0] ?? 0 },
             lastTitle: last, lastAmount: slices.last?.amount ?? 0, lastCategory: slices.last?.category ?? .other,
             hidesAmounts: hidesAmounts
         )
     }
 
-    static let morning = sample([.init(category: .food, amount: 85)], buckets: [4: 85], last: "Káva")
+    static let morning = sample([.init(category: .food, amount: 85)], last: "Káva")
     static let noon = sample(
         [.init(category: .food, amount: 254), .init(category: .transport, amount: 60)],
-        buckets: [4: 85, 6: 169, 7: 60], last: "Tramvaj"
+        last: "Tramvaj"
     )
     static let evening = sample(
         [.init(category: .food, amount: 254), .init(category: .transport, amount: 60),
          .init(category: .entertainment, amount: 440)],
-        buckets: [4: 85, 6: 169, 7: 60, 9: 440], last: "Kino"
+        last: "Kino"
     )
 }
 

@@ -27,18 +27,18 @@ enum MascotMood: String, CaseIterable {
         guard let day else { self = .away; return }
         guard let limit = day.limit else { self = .noBudget; return }
         let hour = AnalyticsPeriod.calendar.component(.hour, from: date)
-        if day.monthSpent >= monthlyBudget {
-            self = .broke
-        } else if day.isOver {
-            self = .over
-        } else if hour >= 22 || hour < 6 {
-            self = .asleep
-        } else if day.spent == 0 {
-            self = .fresh
-        } else {
-            let share = limit > 0 ? day.spent / limit : 1
-            self = share >= 0.8 ? .nervous : share >= 0.5 ? .careful : .chill
-        }
+        let mood = Self.awake(spent: day.spent, limit: limit, isBroke: day.monthSpent >= monthlyBudget)
+        let isNight = hour >= 22 || hour < 6
+        self = isNight && mood != .broke && mood != .over ? .asleep : mood
+    }
+
+    /// Nálada bez ohledu na hodinu. Živá aktivita reaguje na právě zapsaný výdaj, i v noci tedy vzhůru.
+    static func awake(spent: Double, limit: Double, isBroke: Bool) -> MascotMood {
+        if isBroke { return .broke }
+        if spent > limit { return .over }
+        if spent == 0 { return .fresh }
+        let share = limit > 0 ? spent / limit : 1
+        return share >= 0.8 ? .nervous : share >= 0.5 ? .careful : .chill
     }
 
     private var lines: [String] {

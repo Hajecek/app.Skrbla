@@ -27,7 +27,7 @@ struct DailyLimitActivityTests {
         )
     }
 
-    @Test func sumsTodayByCategoryAndHour() throws {
+    @Test func sumsTodayByCategory() throws {
         let state = try #require(state([
             Expense(title: "Káva", amount: 80, category: .food, date: Self.date(30, 8)),
             Expense(title: "Vlak", amount: 100, category: .transport, date: Self.date(30, 23)),
@@ -39,9 +39,6 @@ struct DailyLimitActivityTests {
         #expect(state.spent == 350)
         #expect(state.remaining == 450)
         #expect(state.slices == [.init(category: .food, amount: 250), .init(category: .transport, amount: 100)])
-        #expect(state.buckets.count == State.bucketCount)
-        #expect(state.buckets[4] == 250)
-        #expect(state.buckets[11] == 100)
         #expect(state.lastTitle == "Vlak")
     }
 
@@ -71,5 +68,16 @@ struct DailyLimitActivityTests {
         #expect(state.limit == 0)
         #expect(state.share == 1)
         #expect(state.emptied.share == 0)
+        #expect(state.mood(isStale: false) == .broke)
+        #expect(state.emptied.mood(isStale: false) == .fresh)
+    }
+
+    @Test func mascotReactsThenRests() throws {
+        let state = try #require(state([Expense(title: "Boty", amount: 1_500, date: Self.date(30, 8))]))
+        #expect(state.isBroke)
+        #expect(state.mood(isStale: true) == .asleep)
+        // Po scénce musí stav odpovídat datům, jinak by se scénka přehrála znovu.
+        #expect(State.reaction.last == state.pose)
+        #expect(state.posed(3).posed(0) == state)
     }
 }
