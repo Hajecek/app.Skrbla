@@ -2,355 +2,363 @@
 //  SkrblaWidget.swift
 //  SkrblaWidget
 //
-//  Created by Michal Hájek on 11.09.2025.
+//  Dnešní útrata proti dennímu limitu a stav měsíčního rozpočtu. Čísla připravuje aplikace,
+//  widget je jen čte z App Group.
 //
 
-import WidgetKit
 import SwiftUI
+import WidgetKit
 
-struct Provider: AppIntentTimelineProvider {
-    func placeholder(in context: Context) -> SimpleEntry {
-        SimpleEntry(date: Date(), configuration: ConfigurationAppIntent())
-    }
-
-    func snapshot(for configuration: ConfigurationAppIntent, in context: Context) async -> SimpleEntry {
-        SimpleEntry(date: Date(), configuration: configuration)
-    }
-    
-    func timeline(for configuration: ConfigurationAppIntent, in context: Context) async -> Timeline<SimpleEntry> {
-        var entries: [SimpleEntry] = []
-
-        // Generate a timeline consisting of five entries an hour apart, starting from the current date.
-        let currentDate = Date()
-        for hourOffset in 0 ..< 5 {
-            let entryDate = Calendar.current.date(byAdding: .hour, value: hourOffset, to: currentDate)!
-            let entry = SimpleEntry(date: entryDate, configuration: configuration)
-            entries.append(entry)
-        }
-
-        return Timeline(entries: entries, policy: .atEnd)
-    }
-}
-
-struct SimpleEntry: TimelineEntry {
+struct SummaryEntry: TimelineEntry {
     let date: Date
-    let configuration: ConfigurationAppIntent
+    let monthlyBudget: Double
+    /// Nil, když aplikace žádná platná čísla nepřipravila.
+    let day: WidgetSummary.Day?
+
+    init(date: Date, summary: WidgetSummary?) {
+        self.date = date
+        monthlyBudget = summary?.monthlyBudget ?? 0
+        day = summary?.day(at: date)
+    }
+
+    init(date: Date, monthlyBudget: Double, day: WidgetSummary.Day?) {
+        self.date = date
+        self.monthlyBudget = monthlyBudget
+        self.day = day
+    }
+
+    /// Ukázka pro galerii widgetů.
+    static let sample = SummaryEntry(
+        date: .now, monthlyBudget: 20_000,
+        day: .init(start: .now, spent: 254, limit: 620, monthSpent: 12_400)
+    )
 }
 
-struct SkrblaWidgetEntryView : View {
-    var entry: Provider.Entry
-    @Environment(\.widgetFamily) var family
-    
-    // Ukázkové finanční údaje - v reálné aplikaci by se načítaly z databáze
-    private let utraceno: Double = 1250.50
-    private let budget: Double = 2000.0
-    private var progress: Double {
-        utraceno / budget
+struct SummaryProvider: TimelineProvider {
+    func placeholder(in context: Context) -> SummaryEntry { .sample }
+
+    func getSnapshot(in context: Context, completion: @escaping (SummaryEntry) -> Void) {
+        let entry = SummaryEntry(date: .now, summary: .load())
+        completion(context.isPreview && entry.day == nil ? .sample : entry)
     }
-    private var zbyva: Double {
-        budget - utraceno
+
+    func getTimeline(in context: Context, completion: @escaping (Timeline<SummaryEntry>) -> Void) {
+        let now = Date()
+        let summary = WidgetSummary.load()
+        let dates = summary?.refreshDates(from: now) ?? [now]
+        // Další obnovu si vyžádá aplikace, až bude mít nová čísla.
+        completion(Timeline(entries: dates.map { SummaryEntry(date: $0, summary: summary) }, policy: .never))
     }
+}
+
+// MARK: - Texty a barvy
+
+private struct LimitUse {
+    let spent: Double
+    let limit: Double
+
+    /// Vyčerpaná část, 1 = přesně na limitu. Může být i víc.
+    var share: Double { limit > 0 ? spent / limit : spent > 0 ? 1 : 0 }
+    var remaining: Double { limit - spent }
+    var isOver: Bool { spent > limit }
+    var percent: String { "\(Int((share * 100).rounded()))\u{00A0}%" }
+
+    /// V pořádku, blízko limitu, přes limit.
+    func color(_ scheme: ColorScheme) -> Color {
+        if isOver { return SkrblaTheme.coral }
+        return share >= 0.8 ? SkrblaTheme.mustard : SkrblaTheme.positive(scheme)
+    }
+}
+
+/// Haléře by na malé ploše jen překážely.
+private func money(_ value: Double) -> String { SkrblaTheme.formatCurrency(value.rounded()) }
+
+// MARK: - Vzhled
+
+struct SkrblaWidgetEntryView: View {
+    let entry: SummaryEntry
+    @Environment(\.widgetFamily) private var family
+
+    var body: some View {
+        if let day = entry.day {
+            let today = day.limit.map { LimitUse(spent: day.spent, limit: $0) }
+            let month = LimitUse(spent: day.monthSpent, limit: entry.monthlyBudget)
+            switch family {
+            case .accessoryCircular: CircularView(spent: day.spent, today: today)
+            case .accessoryRectangular: RectangularView(spent: day.spent, today: today)
+            case .accessoryInline: InlineView(spent: day.spent, today: today)
+            case .systemSmall:
+                TodayView(spent: day.spent, today: today)
+            case .systemMedium:
+                HStack(spacing: 20) {
+                    TodayView(spent: day.spent, today: today)
+                    if today != nil { MonthView(month: month) }
+                }
+            default:
+                VStack(spacing: 24) {
+                    TodayView(spent: day.spent, today: today)
+                    if today != nil { MonthView(month: month) }
+                }
+            }
+        } else {
+            MissingView()
+        }
+    }
+}
+
+/// Po odhlášení, před prvním spuštěním, nebo když se aplikace dlouho neotevřela.
+private struct MissingView: View {
+    @Environment(\.widgetFamily) private var family
 
     var body: some View {
         switch family {
         case .accessoryCircular:
-            // Kruhový widget pro lock screen
             ZStack {
                 AccessoryWidgetBackground()
-                
-                VStack(spacing: 2) {
-                    Text("\(Int(progress * 100))%")
-                        .font(.headline)
-                        .fontWeight(.bold)
-                    
-                    Text("\(utraceno, specifier: "%.0f")")
-                        .font(.caption2)
-                        .foregroundColor(.secondary)
-                }
-            }
-            
-        case .accessoryRectangular:
-            // Obdélníkový widget pro lock screen s progress barem
-            VStack(alignment: .leading, spacing: 4) {
-                // Horní řádek - částka a procenta
-                HStack {
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text("Rozpočet")
-                            .font(.caption2)
-                            .foregroundColor(.secondary)
-                            .textCase(.uppercase)
-                            .tracking(0.5)
-                        
-                        Text("\(utraceno, specifier: "%.0f") Kč")
-                            .font(.headline)
-                            .fontWeight(.semibold)
-                    }
-                    
-                    Spacer()
-                    
-                    VStack(alignment: .trailing, spacing: 1) {
-                        Text("\(Int(progress * 100))%")
-                            .font(.headline)
-                            .fontWeight(.bold)
-                            .foregroundColor(progress > 0.8 ? .red : .blue)
-                        
-                        Text("z \(budget, specifier: "%.0f")")
-                            .font(.caption2)
-                            .foregroundColor(.secondary)
-                    }
-                }
-                
-                // Progress bar
-                GeometryReader { geometry in
-                    ZStack(alignment: .leading) {
-                        // Pozadí progress baru
-                        RoundedRectangle(cornerRadius: 2)
-                            .fill(Color.white.opacity(0.3))
-                            .frame(height: 4)
-                        
-                        // Progress bar
-                        RoundedRectangle(cornerRadius: 2)
-                            .fill(
-                                LinearGradient(
-                                    gradient: Gradient(colors: [
-                                        progress > 0.8 ? .red : .blue,
-                                        progress > 0.8 ? .orange : .cyan
-                                    ]),
-                                    startPoint: .leading,
-                                    endPoint: .trailing
-                                )
-                            )
-                            .frame(width: geometry.size.width * progress, height: 4)
-                    }
-                }
-                .frame(height: 4)
-                
-                // Spodní řádek - zbývající částka
-                HStack {
-                    Text("Zbývá \(zbyva, specifier: "%.0f") Kč")
-                        .font(.caption2)
-                        .foregroundColor(zbyva > 0 ? .green : .red)
-                        .fontWeight(.medium)
-                    
-                    Spacer()
-                    
-                    Image(systemName: "creditcard.fill")
-                        .font(.caption2)
-                        .foregroundColor(.blue)
-                }
-            }
-            .padding(.horizontal, 4)
-            .padding(.vertical, 2)
-            
-        case .accessoryInline:
-            // Inline widget pro lock screen
-            HStack(spacing: 4) {
                 Image(systemName: "creditcard.fill")
-                    .foregroundColor(.blue)
-                
-                Text("\(utraceno, specifier: "%.0f") Kč")
-                    .fontWeight(.semibold)
-                
-                Text("(\(Int(progress * 100))%)")
-                    .foregroundColor(.secondary)
             }
-            
-        case .systemSmall:
-            // Kompaktní verze pro nejmenší widget
-            VStack(spacing: 8) {
-                // Hlavní částka
-                Text("\(utraceno, specifier: "%.0f") Kč")
-                    .font(.title2)
-                    .fontWeight(.bold)
-                    .foregroundColor(.primary)
-                
-                // Z celkové částky
-                Text("z \(budget, specifier: "%.0f") Kč")
-                    .font(.caption)
-                    .foregroundColor(.secondary)
-                
-                Spacer()
-                
-                // Progress bar
-                VStack(spacing: 4) {
-                    HStack {
-                        Text("\(Int(progress * 100))%")
-                            .font(.caption2)
-                            .foregroundColor(.secondary)
-                        Spacer()
-                    }
-                    
-                    GeometryReader { geometry in
-                        ZStack(alignment: .leading) {
-                            RoundedRectangle(cornerRadius: 4)
-                                .fill(Color(.systemGray5))
-                                .frame(height: 8)
-                            
-                            RoundedRectangle(cornerRadius: 4)
-                                .fill(progress > 0.8 ? .red : .blue)
-                                .frame(width: geometry.size.width * progress, height: 8)
-                        }
-                    }
-                    .frame(height: 8)
-                }
-            }
-            .padding(12)
-            
+            .accessibilityLabel("Otevři Skrblu")
+        case .accessoryRectangular, .accessoryInline:
+            Text("Otevři Skrblu")
         default:
-            // Plná verze pro větší widgety
-            VStack(spacing: 0) {
-                // Horní část - informace o utracené částce
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text("Utraceno")
-                                .font(.caption)
-                                .foregroundColor(.secondary)
-                                .textCase(.uppercase)
-                                .tracking(0.5)
-                            
-                            Text("\(utraceno, specifier: "%.0f") Kč")
-                                .font(.title2)
-                                .fontWeight(.bold)
-                                .foregroundColor(.primary)
-                        }
-                        
-                        Spacer()
-                        
-                        // Ikona peněz
-                        Image(systemName: "creditcard.fill")
-                            .font(.title2)
-                            .foregroundColor(.blue)
-                    }
-                    
-                    // Z celkové částky
-                    HStack {
-                        Text("z \(budget, specifier: "%.0f") Kč")
-                            .font(.subheadline)
-                            .foregroundColor(.secondary)
-                        
-                        Spacer()
-                        
-                        Text("Zbývá \(zbyva, specifier: "%.0f") Kč")
-                            .font(.subheadline)
-                            .foregroundColor(zbyva > 0 ? .green : .red)
-                            .fontWeight(.medium)
-                    }
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Skrbla").font(.headline)
+                Text("Otevři aplikaci, ať má widget čerstvá čísla.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        }
+    }
+}
+
+private struct TodayView: View {
+    let spent: Double
+    let today: LimitUse?
+
+    var body: some View {
+        if let today {
+            FigureView(
+                title: today.isOver ? "Dnes přes limit" : "Dnes zbývá",
+                amount: abs(today.remaining), gauge: today,
+                caption: "\(money(spent)) z \(money(today.limit))"
+            )
+        } else {
+            VStack(alignment: .leading, spacing: 0) {
+                HeadlineView(title: "Dnes utraceno", amount: spent, color: nil)
+                Spacer(minLength: 8)
+                Text("Pro denní limit si nastav rozpočet")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        }
+    }
+}
+
+private struct MonthView: View {
+    let month: LimitUse
+
+    var body: some View {
+        FigureView(
+            title: month.isOver ? "Rozpočet přečerpán" : "Z rozpočtu zbývá",
+            amount: abs(month.remaining), gauge: month,
+            caption: "\(money(month.spent)) z \(money(month.limit))"
+        )
+    }
+}
+
+private struct FigureView: View {
+    let title: String
+    let amount: Double
+    let gauge: LimitUse
+    let caption: String
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        let color = gauge.color(colorScheme)
+        VStack(alignment: .leading, spacing: 0) {
+            HeadlineView(title: title, amount: amount, color: gauge.isOver ? color : nil)
+            Spacer(minLength: 8)
+            BarView(share: gauge.share, color: color)
+            Text(caption)
+                .font(.caption)
+                .monospacedDigit()
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+                .padding(.top, 8)
+                .privacySensitive()
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+private struct HeadlineView: View {
+    let title: String
+    let amount: Double
+    /// Nil = běžná barva textu.
+    let color: Color?
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title)
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .minimumScaleFactor(0.8)
+            Text(money(amount))
+                .font(.system(.title, design: .rounded, weight: .semibold))
+                .monospacedDigit()
+                .foregroundStyle(color ?? SkrblaTheme.text(colorScheme))
+                .minimumScaleFactor(0.5)
+                .privacySensitive()
+        }
+        .lineLimit(1)
+    }
+}
+
+private struct BarView: View {
+    let share: Double
+    let color: Color
+
+    var body: some View {
+        GeometryReader { proxy in
+            ZStack(alignment: .leading) {
+                Capsule().fill(color.opacity(0.22))
+                if share > 0 {
+                    // Nejmenší útrata je aspoň kolečko, jinak by se tvar zdeformoval.
+                    Capsule()
+                        .fill(color)
+                        .frame(width: max(proxy.size.width * min(share, 1), proxy.size.height))
+                        .widgetAccentable()
                 }
-                .padding(.horizontal, 16)
-                .padding(.top, 16)
-                
-                Spacer()
-                
-                // Spodní část - progress bar
-                VStack(spacing: 8) {
-                    HStack {
-                        Text("Rozpočet")
-                            .font(.caption)
-                            .foregroundColor(.secondary)
-                            .textCase(.uppercase)
-                            .tracking(0.5)
-                        
-                        Spacer()
-                        
-                        Text("\(Int(progress * 100))%")
-                            .font(.caption)
-                            .foregroundColor(.secondary)
-                            .fontWeight(.medium)
-                    }
-                    
-                    // Moderní progress bar
-                    GeometryReader { geometry in
-                        ZStack(alignment: .leading) {
-                            // Pozadí progress baru
-                            RoundedRectangle(cornerRadius: 6)
-                                .fill(Color(.systemGray5))
-                                .frame(height: 12)
-                            
-                            // Progress bar s animací
-                            RoundedRectangle(cornerRadius: 6)
-                                .fill(
-                                    LinearGradient(
-                                        gradient: Gradient(colors: [
-                                            progress > 0.8 ? .red : .blue,
-                                            progress > 0.8 ? .orange : .cyan
-                                        ]),
-                                        startPoint: .leading,
-                                        endPoint: .trailing
-                                    )
-                                )
-                                .frame(width: geometry.size.width * progress, height: 12)
-                                .animation(.easeInOut(duration: 0.3), value: progress)
-                        }
-                    }
-                    .frame(height: 12)
+            }
+        }
+        .frame(height: 10)
+        .accessibilityHidden(true)
+    }
+}
+
+// MARK: - Zamčená obrazovka
+
+private struct CircularView: View {
+    let spent: Double
+    let today: LimitUse?
+
+    var body: some View {
+        if let today {
+            Gauge(value: min(today.share, 1)) {
+                Image(systemName: "creditcard.fill")
+            } currentValueLabel: {
+                Text(today.percent).privacySensitive()
+            }
+            .gaugeStyle(.accessoryCircularCapacity)
+            .accessibilityLabel("Vyčerpáno z denního limitu")
+            .accessibilityValue(today.percent)
+        } else {
+            ZStack {
+                AccessoryWidgetBackground()
+                VStack(spacing: 0) {
+                    Text("Dnes").font(.caption2)
+                    Text(money(spent))
+                        .font(.headline)
+                        .minimumScaleFactor(0.5)
+                        .privacySensitive()
                 }
-                .padding(.horizontal, 16)
-                .padding(.bottom, 16)
+                .lineLimit(1)
+                .padding(6)
             }
         }
     }
 }
 
-// Komponenta pro ikonu peněz
-struct MoneyIcon: View {
+private struct RectangularView: View {
+    let spent: Double
+    let today: LimitUse?
+
     var body: some View {
-        ZStack {
-            // Hlavní tvar peněz
-            RoundedRectangle(cornerRadius: 4)
-                .fill(Color.white.opacity(0.8))
-                .frame(width: 20, height: 16)
-            
-            // Symbol dolaru
-            Text("$")
-                .font(.system(size: 10, weight: .bold))
-                .foregroundColor(.purple.opacity(0.7))
-            
-            // Křídla
-            HStack {
-                // Levé křídlo
-                Circle()
-                    .fill(Color.white.opacity(0.6))
-                    .frame(width: 8, height: 8)
-                                                .offset(x: -12, y: -2)
-                
-                Spacer()
-                
-                // Pravé křídlo
-                Circle()
-                    .fill(Color.white.opacity(0.6))
-                    .frame(width: 8, height: 8)
-                    .offset(x: 12, y: -2)
+        VStack(alignment: .leading, spacing: 2) {
+            if let today {
+                Text(today.isOver ? "Dnes přes limit" : "Dnes zbývá")
+                    .font(.caption)
+                Text(money(abs(today.remaining)))
+                    .font(.headline)
+                    .privacySensitive()
+                    .widgetAccentable()
+                Gauge(value: min(today.share, 1)) { EmptyView() }
+                    .gaugeStyle(.accessoryLinearCapacity)
+            } else {
+                Text("Dnes utraceno")
+                    .font(.caption)
+                Text(money(spent))
+                    .font(.headline)
+                    .privacySensitive()
+                    .widgetAccentable()
+                Text("Nastav si rozpočet")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
         }
-        .frame(width: 30, height: 20)
+        .lineLimit(1)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
+}
+
+private struct InlineView: View {
+    let spent: Double
+    let today: LimitUse?
+
+    var body: some View {
+        Group {
+            if let today {
+                Text(today.isOver ? "\(money(-today.remaining)) přes limit" : "Dnes zbývá \(money(today.remaining))")
+            } else {
+                Text("Dnes utraceno \(money(spent))")
+            }
+        }
+        .privacySensitive()
+    }
+}
+
+// MARK: - Widget
+
+private struct WidgetBackground: View {
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View { SkrblaTheme.surface(colorScheme) }
 }
 
 struct SkrblaWidget: Widget {
-    let kind: String = "SkrblaWidget"
-
     var body: some WidgetConfiguration {
-        AppIntentConfiguration(kind: kind, intent: ConfigurationAppIntent.self, provider: Provider()) { entry in
+        StaticConfiguration(kind: WidgetSummary.widgetKind, provider: SummaryProvider()) { entry in
             SkrblaWidgetEntryView(entry: entry)
-                .containerBackground(.fill.tertiary, for: .widget)
+                .containerBackground(for: .widget) { WidgetBackground() }
         }
-        .configurationDisplayName("Přehled financí")
-        .description("Zobrazuje přehled utracených peněz s progress barem")
-        .supportedFamilies([.systemSmall, .systemMedium, .systemLarge, .accessoryCircular, .accessoryRectangular, .accessoryInline])
+        .configurationDisplayName("Denní limit")
+        .description("Kolik dnes ještě můžeš utratit a jak je na tom měsíční rozpočet.")
+        .supportedFamilies([
+            .systemSmall, .systemMedium, .systemLarge, .accessoryCircular, .accessoryRectangular, .accessoryInline
+        ])
     }
 }
 
-extension ConfigurationAppIntent {
-    fileprivate static var defaultConfig: ConfigurationAppIntent {
-        let intent = ConfigurationAppIntent()
-        return intent
+private extension SummaryEntry {
+    static func preview(spent: Double, limit: Double?, monthSpent: Double) -> SummaryEntry {
+        SummaryEntry(
+            date: .now, monthlyBudget: limit == nil ? 0 : 20_000,
+            day: .init(start: .now, spent: spent, limit: limit, monthSpent: monthSpent)
+        )
     }
 }
 
 #Preview(as: .systemSmall) {
     SkrblaWidget()
 } timeline: {
-    SimpleEntry(date: .now, configuration: .defaultConfig)
+    SummaryEntry.sample
+    SummaryEntry.preview(spent: 560, limit: 620, monthSpent: 17_000)
+    SummaryEntry.preview(spent: 754, limit: 620, monthSpent: 20_900)
+    SummaryEntry.preview(spent: 254, limit: nil, monthSpent: 12_400)
+    SummaryEntry(date: .now, summary: nil)
 }
-

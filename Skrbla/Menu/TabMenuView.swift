@@ -41,7 +41,17 @@ private struct SelectAppTabKey: EnvironmentKey {
     static let defaultValue: ((AppTab) -> Void)? = nil
 }
 
+private struct PendingAddKey: EnvironmentKey {
+    static let defaultValue: Binding<Bool> = .constant(false)
+}
+
 extension EnvironmentValues {
+    /// Přidání vyžádané mimo aplikaci.
+    var pendingAdd: Binding<Bool> {
+        get { self[PendingAddKey.self] }
+        set { self[PendingAddKey.self] = newValue }
+    }
+
     var openAddSheet: ((ExpenseKind) -> Void)? {
         get { self[OpenAddSheetKey.self] }
         set { self[OpenAddSheetKey.self] = newValue }
@@ -56,6 +66,8 @@ extension EnvironmentValues {
 struct TabMenuView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.pendingAdd) private var pendingAdd
+    @Environment(\.launchCoverShown) private var launchCoverShown
     @State private var selectedTab: AppTab = .home
     @State private var addingKind: ExpenseKind?
     /// 0 = přidání je schované v plusku, 1 = zakrývá celý displej.
@@ -96,6 +108,13 @@ struct TabMenuView: View {
             .environment(\.setExpenseHiddenFromHome, setHiddenFromHome)
             .environment(\.expenseSwipe, expenseSwipe)
             .sensoryFeedback(.success, trigger: undoID)
+            // Z ovládacího prvku se jde rovnou do přidání, ale až po odemčení.
+            .onChange(of: pendingAdd.wrappedValue && !launchCoverShown, initial: true) { _, isReady in
+                guard isReady else { return }
+                pendingAdd.wrappedValue = false
+                openedExpense = nil
+                openAdd(.expense)
+            }
     }
 
     private var stack: some View {

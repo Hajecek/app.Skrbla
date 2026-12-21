@@ -24,6 +24,8 @@ struct SkrblaApp: App {
     /// Každé zamčení dostane novou obrazovku, aby nezdědila stav té rozplynuté.
     @State private var coverID = 0
     @State private var backgroundedAt: Date?
+    /// Přidání vyžádané z ovládacího prvku, čeká na odemčení.
+    @State private var pendingAdd = false
     @Environment(\.scenePhase) private var scenePhase
 
     /// Po kolika sekundách na pozadí se aplikace zamkne.
@@ -92,6 +94,7 @@ struct SkrblaApp: App {
             .environmentObject(FinanceStore.shared)
             .environment(\.sessionUnlocked, sessionUnlock.isUnlocked)
             .environment(\.launchCoverShown, isLocked || showsCover)
+            .environment(\.pendingAdd, $pendingAdd)
             .onChange(of: authState.isLoggedIn) { _, isLoggedIn in
                 if isLoggedIn {
                     // Kdo se právě přihlásil, nemusí se hned ověřovat znovu.
@@ -116,6 +119,14 @@ struct SkrblaApp: App {
                 default:
                     break
                 }
+            }
+            .onReceive(AddExpenseIntent.requests) { isRequested in
+                guard isRequested else { return }
+                pendingAdd = true
+                AddExpenseIntent.requests.send(false)
+            }
+            .onChange(of: authState.isLoggedIn, initial: true) { _, isLoggedIn in
+                WidgetSync.shared.start(store: .shared, isSignedIn: isLoggedIn)
             }
         }
     }

@@ -53,8 +53,14 @@ final class FinanceStore: ObservableObject {
     }
 
     var thisMonthSpent: Double {
-        thisMonthExpenses
-            .filter { $0.kind == .expense }
+        Self.monthSpent(expenses, at: Date())
+    }
+
+    /// Útrata v měsíci, do kterého spadá `date`.
+    static func monthSpent(_ expenses: [Expense], at date: Date) -> Double {
+        let cal = Calendar.current
+        return expenses
+            .filter { $0.kind == .expense && cal.isDate($0.date, equalTo: date, toGranularity: .month) }
             .reduce(0) { $0 + $1.amount }
     }
 

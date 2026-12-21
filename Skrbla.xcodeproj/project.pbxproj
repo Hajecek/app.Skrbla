@@ -78,6 +78,16 @@
 			);
 			target = 07906B612E723CE300F865B6 /* SkrblaWidgetExtension */;
 		};
+		07B2D0012F9A00010000F001 /* Exceptions for "Skrbla" folder in "SkrblaWidgetExtension" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				Data/AddExpenseIntent.swift,
+				Data/Models.swift,
+				Data/WidgetSummary.swift,
+				Theme/SkrblaTheme.swift,
+			);
+			target = 07906B612E723CE300F865B6 /* SkrblaWidgetExtension */;
+		};
 /* End PBXFileSystemSynchronizedBuildFileExceptionSet section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -85,6 +95,7 @@
 			isa = PBXFileSystemSynchronizedRootGroup;
 			exceptions = (
 				071DF54C2E5D9D0D00927A7B /* Exceptions for "Skrbla" folder in "Skrbla" target */,
+				07B2D0012F9A00010000F001 /* Exceptions for "Skrbla" folder in "SkrblaWidgetExtension" target */,
 			);
 			path = Skrbla;
 			sourceTree = "<group>";
@@ -685,6 +696,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				ASSETCATALOG_COMPILER_WIDGET_BACKGROUND_COLOR_NAME = WidgetBackground;
+				CODE_SIGN_ENTITLEMENTS = SkrblaWidget/SkrblaWidget.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = W6R3HZD7R4;
@@ -712,6 +724,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				ASSETCATALOG_COMPILER_WIDGET_BACKGROUND_COLOR_NAME = WidgetBackground;
+				CODE_SIGN_ENTITLEMENTS = SkrblaWidget/SkrblaWidget.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = W6R3HZD7R4;
