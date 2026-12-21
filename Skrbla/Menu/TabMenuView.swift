@@ -67,8 +67,10 @@ struct TabMenuView: View {
     @EnvironmentObject private var authState: AuthState
     @EnvironmentObject private var financeStore: FinanceStore
     @State private var expenseSwipe = ExpenseSwipeState()
-    /// Naposledy smazaná transakce a její místo, dokud jde smazání vrátit.
-    @State private var deleted: (expense: Expense, index: Int)?
+    /// Poslední smazání nebo skrytí, dokud jde vrátit.
+    @State private var undo: ExpenseUndo?
+    /// Každá změna má vlastní lištu i odpočet, i u stejné transakce.
+    @State private var undoID = UUID()
     @State private var isTabBarCollapsed = false
 
     // Rozdělené, jinak to překladač nestihne zkontrolovat.
@@ -82,11 +84,10 @@ struct TabMenuView: View {
             .environment(\.selectAppTab, { selectedTab = $0 })
             .environment(\.openExpense, { openedExpense = $0 })
             .environment(\.deleteExpense, deleteExpense)
+            .environment(\.setExpenseHiddenFromHome, setHiddenFromHome)
             .environment(\.expenseSwipe, expenseSwipe)
-            .sensoryFeedback(.success, trigger: deletedID) { _, new in new != nil }
+            .sensoryFeedback(.success, trigger: undoID)
     }
-
-    private var deletedID: Expense.ID? { deleted?.expense.id }
 
     private var stack: some View {
         ZStack {
@@ -100,7 +101,7 @@ struct TabMenuView: View {
                 .allowsHitTesting(overlay == nil)
 
             // Samostatná vrstva: v překryvu `TabView` by klepnutí propadlo do seznamu pod ní.
-            deletedToast
+            undoToast
                 .frame(maxHeight: .infinity, alignment: .bottom)
                 .zIndex(0.8)
 
@@ -159,38 +160,59 @@ struct TabMenuView: View {
         .sensoryFeedback(.impact(weight: .heavy, intensity: 0.9), trigger: overlay) { _, new in new == .assistant }
     }
 
-    // MARK: - Smazání
+    // MARK: - Smazání a skrytí
 
     @ViewBuilder
-    private var deletedToast: some View {
-        if let deleted, overlay == nil {
-            DeletedExpenseToast(expense: deleted.expense, onUndo: undoDelete)
+    private var undoToast: some View {
+        if let undo, overlay == nil {
+            ExpenseUndoToast(undo: undo, onUndo: performUndo)
                 .padding(.horizontal, 20)
-                // Nad spodní lištou, i když je zrovna v plné velikosti.
-                .padding(.bottom, 76)
+                // Těsně nad spodní lištou, i když je zrovna v plné velikosti.
+                .padding(.bottom, 58)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
-                .id(deleted.expense.id)
+                .id(undoID)
                 .task {
                     try? await Task.sleep(for: .seconds(5))
                     guard !Task.isCancelled else { return }
-                    withAnimation(.smooth(duration: 0.3)) { self.deleted = nil }
+                    withAnimation(.smooth(duration: 0.3)) { self.undo = nil }
                 }
         }
+    }
+
+    private func show(_ newUndo: ExpenseUndo) {
+        undo = newUndo
+        undoID = UUID()
     }
 
     private func deleteExpense(_ expense: Expense) {
         guard let index = financeStore.expenses.firstIndex(where: { $0.id == expense.id }) else { return }
         withAnimation(.smooth(duration: 0.35)) {
             financeStore.deleteExpense(id: expense.id)
-            deleted = (expense, index)
+            show(.deleted(expense, index: index))
         }
     }
 
-    private func undoDelete() {
-        guard let deleted else { return }
+    private func setHiddenFromHome(_ expense: Expense, _ isHidden: Bool) {
         withAnimation(.smooth(duration: 0.35)) {
-            financeStore.restoreExpense(deleted.expense, at: deleted.index)
-            self.deleted = nil
+            financeStore.setHiddenFromHome(isHidden, id: expense.id)
+            if isHidden {
+                show(.hiddenFromHome(expense))
+            } else if case .hiddenFromHome(let hidden) = undo, hidden.id == expense.id {
+                undo = nil
+            }
+        }
+    }
+
+    private func performUndo() {
+        guard let undo else { return }
+        withAnimation(.smooth(duration: 0.35)) {
+            switch undo {
+            case .deleted(let expense, let index):
+                financeStore.restoreExpense(expense, at: index)
+            case .hiddenFromHome(let expense):
+                financeStore.setHiddenFromHome(false, id: expense.id)
+            }
+            self.undo = nil
         }
     }
 

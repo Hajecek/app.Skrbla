@@ -12,6 +12,8 @@ import UIKit
 extension EnvironmentValues {
     /// Smaže transakci a na chvíli nabídne její vrácení.
     @Entry var deleteExpense: ((Expense) -> Void)?
+    /// Skryje transakci z Domů (nebo ji vrátí) a po skrytí nabídne Zpět.
+    @Entry var setExpenseHiddenFromHome: ((Expense, Bool) -> Void)?
     @Entry var expenseSwipe: ExpenseSwipeState?
 }
 
@@ -46,6 +48,7 @@ private struct ExpenseRowActions: ViewModifier {
 
     @EnvironmentObject private var financeStore: FinanceStore
     @Environment(\.deleteExpense) private var deleteExpense
+    @Environment(\.setExpenseHiddenFromHome) private var setExpenseHiddenFromHome
     @Environment(\.expenseSwipe) private var swipe
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -223,7 +226,11 @@ private struct ExpenseRowActions: ViewModifier {
     private func toggleHome() {
         let isHidden = !expense.isHiddenFromHome
         close()
-        withAnimation(.smooth(duration: 0.35)) { financeStore.setHiddenFromHome(isHidden, id: expense.id) }
+        if let setExpenseHiddenFromHome {
+            setExpenseHiddenFromHome(expense, isHidden)
+        } else {
+            withAnimation(.smooth(duration: 0.35)) { financeStore.setHiddenFromHome(isHidden, id: expense.id) }
+        }
     }
 
     private func delete() {
@@ -382,19 +389,39 @@ private struct ExpensePreviewCard: View {
     }
 }
 
-// MARK: - Smazáno · Zpět
+// MARK: - Smazáno / Skryto · Zpět
 
-/// Lišta po smazání. Zmizí sama, do té doby jde smazání vrátit.
-struct DeletedExpenseToast: View {
-    let expense: Expense
+/// Co jde z lišty vrátit.
+enum ExpenseUndo {
+    case deleted(Expense, index: Int)
+    case hiddenFromHome(Expense)
+
+    var expense: Expense {
+        switch self {
+        case .deleted(let expense, _), .hiddenFromHome(let expense): expense
+        }
+    }
+}
+
+/// Lišta po smazání nebo skrytí. Zmizí sama, do té doby jde změna vrátit.
+struct ExpenseUndoToast: View {
+    let undo: ExpenseUndo
     let onUndo: () -> Void
+
+    private var icon: String {
+        if case .deleted = undo { "trash" } else { "eye.slash" }
+    }
+
+    private var message: String {
+        if case .deleted = undo { "Smazáno: \(undo.expense.title)" } else { "Skryto z Domů: \(undo.expense.title)" }
+    }
 
     var body: some View {
         HStack(spacing: 12) {
-            Image(systemName: "trash")
+            Image(systemName: icon)
                 .font(.system(size: 15, weight: .semibold))
                 .foregroundStyle(.secondary)
-            Text("Smazáno: \(expense.title)")
+            Text(message)
                 .font(.subheadline.weight(.medium))
                 .lineLimit(1)
             Spacer(minLength: 8)
