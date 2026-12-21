@@ -1,0 +1,387 @@
+//
+//  ServerSession.swift
+//  Skrbla
+//
+//  Účet na serveru Skrbly: přihlášení, tokeny v Keychainu a volání API.
+//
+
+import Combine
+import Foundation
+import Security
+
+struct ServerUser: Codable, Equatable {
+    var id: String
+    var email: String
+    var username: String
+    var firstName: String
+    var lastName: String?
+    var avatarUrl: String?
+
+    var displayName: String {
+        let name = [firstName, lastName ?? ""].filter { !$0.isEmpty }.joined(separator: " ")
+        return name.isEmpty ? username : name
+    }
+}
+
+struct ServerError: LocalizedError, Equatable {
+    /// 0 = server neodpověděl.
+    var status: Int
+    var code: String
+    var message: String
+
+    var errorDescription: String? { message }
+
+    static let offline = ServerError(status: 0, code: "offline", message: "Server teď neodpovídá. Zkontroluj připojení a zkus to znovu.")
+    static let signedOut = ServerError(status: 401, code: "signed_out", message: "Přihlášení vypršelo. Přihlas se znovu.")
+}
+
+/// Soubor ve formuláři.
+struct ServerUpload: Sendable {
+    enum Source: Sendable {
+        case data(Data)
+        case file(URL)
+    }
+
+    var name: String
+    var filename: String
+    var type: String
+    var source: Source
+}
+
+enum ServerConfig {
+    /// V DEBUG jde adresu přepsat argumentem `-Skrbla.apiURL http://…`.
+    static var baseURL: URL {
+        #if DEBUG
+        if let custom = UserDefaults.standard.string(forKey: "Skrbla.apiURL"), let url = URL(string: custom) { return url }
+        #if targetEnvironment(simulator)
+        return URL(string: "http://localhost/skrbla/api/v1")!
+        #else
+        return URL(string: "https://skrbla.cz/api/v1")!
+        #endif
+        #else
+        return URL(string: "https://skrbla.cz/api/v1")!
+        #endif
+    }
+}
+
+@MainActor
+final class ServerSession: ObservableObject {
+    static let shared = ServerSession()
+
+    private struct Stored: Codable {
+        var user: ServerUser
+        var accessToken: String
+        var refreshToken: String
+    }
+
+    private struct ErrorBody: Decodable {
+        struct Detail: Decodable {
+            var code: String
+            var message: String
+        }
+        var error: Detail
+    }
+
+    struct Empty: Decodable {}
+
+    @Published private(set) var user: ServerUser?
+    private var stored: Stored? {
+        didSet {
+            Keychain.save(stored.flatMap { try? JSONEncoder().encode($0) })
+            if user != stored?.user { user = stored?.user }
+        }
+    }
+    /// Souběžné požadavky čekají na jedno obnovení, starý token platí jen jednou.
+    private var refreshing: Task<Void, Error>?
+    private var registeredPush: String?
+    private let http: URLSession
+    /// Přílohy: na pomalé síti smí být delší ticho.
+    private let mediaHTTP: URLSession
+
+    private init() {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.timeoutIntervalForRequest = 15
+        http = URLSession(configuration: configuration)
+        configuration.timeoutIntervalForRequest = 60
+        mediaHTTP = URLSession(configuration: configuration)
+        // Keychain přežije smazání aplikace, přihlášení v ní ne.
+        if UserDefaults.standard.bool(forKey: "Skrbla.isLoggedIn") {
+            stored = Keychain.load().flatMap { try? JSONDecoder().decode(Stored.self, from: $0) }
+            user = stored?.user
+        } else {
+            Keychain.save(nil)
+        }
+    }
+
+    // MARK: - Účet
+
+    @discardableResult
+    func logIn(email: String, password: String) async throws -> ServerUser {
+        try await authenticate("auth/login", ["email": email, "password": password])
+    }
+
+    @discardableResult
+    func register(firstName: String, lastName: String, email: String, password: String) async throws -> ServerUser {
+        try await authenticate("auth/register", [
+            "first_name": firstName, "last_name": lastName, "email": email, "password": password
+        ])
+    }
+
+    func logOut() {
+        let token = stored?.accessToken
+        end()
+        guard let token else { return }
+        // Nejlepší snaha: server zruší token a přestane na tohle zařízení posílat pushe.
+        Task { _ = try? await perform("POST", "auth/logout", query: [:], body: nil, token: token) }
+    }
+
+    private func end() {
+        stored = nil
+        registeredPush = nil
+        ChatStore.shared.reset()
+        ChatMediaCache.clear()
+    }
+
+    /// Nahraje profilovou fotku, bez dat ji smaže.
+    func setAvatar(_ jpeg: Data?) async throws {
+        struct Body: Decodable { var user: ServerUser }
+        let body: Body
+        if let jpeg {
+            body = try await upload("me/avatar", files: [
+                ServerUpload(name: "avatar", filename: "avatar.jpg", type: "image/jpeg", source: .data(jpeg))
+            ])
+        } else {
+            body = try await send("DELETE", "me/avatar")
+        }
+        if stored?.user.id == body.user.id { stored?.user = body.user }
+    }
+
+    private func authenticate(_ path: String, _ fields: [String: String]) async throws -> ServerUser {
+        var body: [String: Any] = fields
+        body["device_id"] = Self.deviceID
+        let data = try await perform("POST", path, query: [:], body: body, token: nil)
+        let result = try decodeAuth(data)
+        ChatStore.shared.reset()
+        registeredPush = nil
+        stored = result
+        return result.user
+    }
+
+    private struct AuthBody: Decodable {
+        var user: ServerUser
+        var accessToken: String
+        var refreshToken: String
+    }
+
+    private func decodeAuth(_ data: Data) throws -> Stored {
+        let body = try Self.decode(AuthBody.self, data)
+        return Stored(user: body.user, accessToken: body.accessToken, refreshToken: body.refreshToken)
+    }
+
+    // MARK: - Push
+
+    /// Spáruje FCM token s přihlášeným účtem.
+    func registerPush(_ token: String?) async {
+        guard let token, !token.isEmpty, let user, registeredPush != token else { return }
+        var environment = "production"
+        #if DEBUG
+        environment = "development"
+        #endif
+        let result: Empty? = try? await send("POST", "devices/fcm-token", body: [
+            "token": token, "device_uuid": Self.deviceID, "platform": "ios", "environment": environment
+        ])
+        if result != nil, self.user?.id == user.id { registeredPush = token }
+    }
+
+    private static var deviceID: String {
+        let key = "Skrbla.deviceID"
+        if let id = UserDefaults.standard.string(forKey: key) { return id }
+        let id = UUID().uuidString.lowercased()
+        UserDefaults.standard.set(id, forKey: key)
+        return id
+    }
+
+    // MARK: - Volání
+
+    /// Požadavek pod přihlášeným účtem. Vypršelý token jednou obnoví.
+    func send<T: Decodable>(
+        _ method: String, _ path: String, query: [String: String] = [:], body: [String: Any]? = nil
+    ) async throws -> T {
+        let data = try await authorized { token in
+            try await perform(method, path, query: query, body: body, token: token)
+        }
+        return try Self.decode(T.self, data)
+    }
+
+    /// Odešle formulář se soubory. `progress` dostává podíl 0 až 1.
+    func upload<T: Decodable>(
+        _ path: String, fields: [String: String] = [:], files: [ServerUpload], progress: (@Sendable (Double) -> Void)? = nil
+    ) async throws -> T {
+        let boundary = "skrbla-\(UUID().uuidString)"
+        let form = try await Task.detached { try Self.writeForm(fields: fields, files: files, boundary: boundary) }.value
+        defer { try? FileManager.default.removeItem(at: form) }
+        let data = try await authorized { token in
+            var request = Self.request("POST", path, token: token)
+            request.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
+            return try await Self.respond {
+                try await mediaHTTP.upload(for: request, fromFile: form, delegate: progress.map(UploadProgress.init))
+            }
+        }
+        return try Self.decode(T.self, data)
+    }
+
+    /// Stáhne soubor do `target`.
+    func download(_ path: String, query: [String: String], to target: URL) async throws {
+        let data = try await authorized { token in
+            let request = Self.request("GET", path, query: query, token: token)
+            return try await Self.respond { try await mediaHTTP.data(for: request) }
+        }
+        try FileManager.default.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try data.write(to: target, options: .atomic)
+    }
+
+    private func authorized(_ call: (_ token: String) async throws -> Data) async throws -> Data {
+        guard let session = stored else { throw ServerError.signedOut }
+        do {
+            return try await call(session.accessToken)
+        } catch let error as ServerError where error.status == 401 {
+            try await refresh(replacing: session)
+            guard let renewed = stored, renewed.user.id == session.user.id else { throw ServerError.signedOut }
+            return try await call(renewed.accessToken)
+        }
+    }
+
+    /// Formulář jde na disk, video by v paměti zabralo desítky MB.
+    nonisolated private static func writeForm(fields: [String: String], files: [ServerUpload], boundary: String) throws -> URL {
+        let url = FileManager.default.temporaryDirectory.appending(path: "upload-\(UUID().uuidString)")
+        FileManager.default.createFile(atPath: url.path, contents: nil)
+        let handle = try FileHandle(forWritingTo: url)
+        defer { try? handle.close() }
+        for (name, value) in fields {
+            try handle.write(contentsOf: Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"\(name)\"\r\n\r\n\(value)\r\n".utf8))
+        }
+        for file in files {
+            try handle.write(contentsOf: Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"\(file.name)\"; filename=\"\(file.filename)\"\r\nContent-Type: \(file.type)\r\n\r\n".utf8))
+            switch file.source {
+            case .data(let data): try handle.write(contentsOf: data)
+            case .file(let source): try handle.write(contentsOf: Data(contentsOf: source, options: .mappedIfSafe))
+            }
+            try handle.write(contentsOf: Data("\r\n".utf8))
+        }
+        try handle.write(contentsOf: Data("--\(boundary)--\r\n".utf8))
+        return url
+    }
+
+    private final class UploadProgress: NSObject, URLSessionTaskDelegate {
+        let report: @Sendable (Double) -> Void
+
+        init(_ report: @escaping @Sendable (Double) -> Void) { self.report = report }
+
+        func urlSession(_ session: URLSession, task: URLSessionTask, didSendBodyData bytesSent: Int64, totalBytesSent: Int64, totalBytesExpectedToSend: Int64) {
+            if totalBytesExpectedToSend > 0 { report(Double(totalBytesSent) / Double(totalBytesExpectedToSend)) }
+        }
+    }
+
+    private func refresh(replacing old: Stored) async throws {
+        // Obnovil ho už jiný požadavek.
+        guard stored?.accessToken == old.accessToken else { return }
+        if let refreshing { return try await refreshing.value }
+        let task = Task { @MainActor in
+            defer { refreshing = nil }
+            do {
+                let data = try await perform("POST", "auth/refresh", query: [:], body: ["refresh_token": old.refreshToken], token: nil)
+                let renewed = try decodeAuth(data)
+                // Mezitím se uživatel mohl odhlásit.
+                if stored?.accessToken == old.accessToken { stored = renewed }
+            } catch let error as ServerError where error.status == 401 {
+                if stored?.accessToken == old.accessToken { end() }
+                throw ServerError.signedOut
+            }
+        }
+        refreshing = task
+        try await task.value
+    }
+
+    private func perform(
+        _ method: String, _ path: String, query: [String: String], body: [String: Any]?, token: String?
+    ) async throws -> Data {
+        var request = Self.request(method, path, query: query, token: token)
+        if let body {
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        }
+        return try await Self.respond { try await http.data(for: request) }
+    }
+
+    private static func request(_ method: String, _ path: String, query: [String: String] = [:], token: String?) -> URLRequest {
+        var url = ServerConfig.baseURL.appending(path: path)
+        if !query.isEmpty {
+            url.append(queryItems: query.sorted { $0.key < $1.key }.map { URLQueryItem(name: $0.key, value: $0.value) })
+        }
+        var request = URLRequest(url: url)
+        request.httpMethod = method
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        if let token { request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
+        return request
+    }
+
+    /// Vrátí tělo úspěšné odpovědi, všechno ostatní je `ServerError`.
+    private static func respond(_ call: () async throws -> (Data, URLResponse)) async throws -> Data {
+        let data: Data
+        let response: URLResponse
+        do {
+            (data, response) = try await call()
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch let error as URLError where error.code == .cancelled {
+            throw CancellationError()
+        } catch {
+            throw ServerError.offline
+        }
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        guard (200..<300).contains(status) else {
+            if let detail = try? JSONDecoder().decode(ErrorBody.self, from: data).error {
+                throw ServerError(status: status, code: detail.code, message: detail.message)
+            }
+            throw ServerError(status: status, code: "http_\(status)", message: "Server vrátil chybu. Zkus to za chvíli.")
+        }
+        return data
+    }
+
+    nonisolated static func decode<T: Decodable>(_ type: T.Type, _ data: Data) throws -> T {
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        decoder.dateDecodingStrategy = .iso8601
+        do {
+            return try decoder.decode(type, from: data)
+        } catch {
+            throw ServerError(status: 0, code: "bad_response", message: "Server poslal nečekanou odpověď.")
+        }
+    }
+}
+
+/// Jediná položka: přihlášení k serveru. Nezálohuje se na jiná zařízení.
+private enum Keychain {
+    private static var query: [String: Any] {
+        [kSecClass as String: kSecClassGenericPassword,
+         kSecAttrService as String: "com.hajecek.Skrbla.session",
+         kSecAttrAccount as String: "server"]
+    }
+
+    static func load() -> Data? {
+        var result: CFTypeRef?
+        let request = query.merging([kSecReturnData as String: true]) { $1 }
+        guard SecItemCopyMatching(request as CFDictionary, &result) == errSecSuccess else { return nil }
+        return result as? Data
+    }
+
+    static func save(_ data: Data?) {
+        SecItemDelete(query as CFDictionary)
+        guard let data else { return }
+        let item = query.merging([
+            kSecValueData as String: data,
+            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        ]) { $1 }
+        SecItemAdd(item as CFDictionary, nil)
+    }
+}

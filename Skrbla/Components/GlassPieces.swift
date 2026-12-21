@@ -17,6 +17,7 @@ enum HomeOverlay: Hashable {
 extension EnvironmentValues {
     @Entry var openExpense: ((Expense) -> Void)?
     @Entry var openHomeOverlay: ((HomeOverlay) -> Void)?
+    @Entry var openSubscriptions: (() -> Void)?
     /// Vyhledávací pole právě zastupuje pole z domovské hlavičky.
     @Entry var isSearchFieldActive: Binding<Bool> = .constant(false)
     @Entry var setTabBarCollapsed: ((Bool) -> Void)?

@@ -10,6 +10,7 @@ struct SubscriptionView: View {
     @EnvironmentObject private var financeStore: FinanceStore
     @Environment(\.colorScheme) private var colorScheme
     @State private var showAdd = false
+    @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         NavigationStack {
@@ -81,11 +82,13 @@ struct SubscriptionView: View {
             }
             .listStyle(.insetGrouped)
             .scrollContentBackground(.hidden)
-            .collapsesTabBar()
             .background(SkrblaTheme.background(colorScheme).ignoresSafeArea())
             .navigationTitle("Předplatné")
             .navigationBarTitleDisplayMode(.large)
             .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Zavřít", systemImage: "xmark") { dismiss() }
+                }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
                         showAdd = true

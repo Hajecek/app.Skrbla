@@ -15,6 +15,7 @@ struct SkrblaApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
     @StateObject private var authState = AuthState()
     @StateObject private var sessionUnlock = SessionUnlockState()
+    @ObservedObject private var serverSession = ServerSession.shared
     @AppStorage(onboardingCompletedKey) private var hasCompletedOnboarding = false
     @AppStorage(appearanceModeKey) private var appearanceModeRaw: String = "system"
     /// Úvod s maskotem už proběhl.
@@ -128,6 +129,9 @@ struct SkrblaApp: App {
                 default:
                     break
                 }
+            }
+            .task(id: [appDelegate.fcmToken, serverSession.user?.id]) {
+                await serverSession.registerPush(appDelegate.fcmToken)
             }
             .onReceive(AddExpenseIntent.requests) { isRequested in
                 guard isRequested else { return }

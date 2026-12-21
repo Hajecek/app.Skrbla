@@ -3,6 +3,7 @@
 //  Skrbla
 //
 
+import PhotosUI
 import SwiftUI
 
 struct ProfileView: View {
@@ -13,6 +14,7 @@ struct ProfileView: View {
     @EnvironmentObject private var financeStore: FinanceStore
     @Environment(\.openHomeOverlay) private var openHomeOverlay
     @Environment(\.selectAppTab) private var selectAppTab
+    @Environment(\.openSubscriptions) private var openSubscriptions
     @Environment(\.colorScheme) private var colorScheme
     @State private var isShowingEdit = false
     @State private var showLogoutConfirm = false
@@ -79,7 +81,7 @@ struct ProfileView: View {
 
     private var identity: some View {
         VStack(spacing: 8) {
-            UserAvatarView(user: authState.currentUser, size: 98, showsBorder: false)
+            ProfilePhotoButton(user: authState.currentUser, size: 98)
                 .padding(.bottom, 10)
             Text(authState.currentUser?.displayName ?? "Uživatel")
                 .font(.system(size: 30, weight: .bold))
@@ -142,7 +144,7 @@ struct ProfileView: View {
                 menuRow("Historie", "clock.fill", badge: financeStore.expenses.count)
             }
             Button {
-                go(to: .subscriptions)
+                openSubscriptions?()
             } label: {
                 menuRow("Předplatné", "repeat", badge: financeStore.activeSubscriptions.count)
             }
@@ -195,6 +197,85 @@ struct ProfileView: View {
         .padding(.horizontal, 16)
         .frame(minHeight: 56)
         .contentShape(Rectangle())
+    }
+}
+
+/// Profilová fotka, kterou uvidí ostatní ve Zprávách. Bez účtu na serveru se měnit nedá.
+private struct ProfilePhotoButton: View {
+    let user: LocalUser?
+    let size: CGFloat
+
+    @ObservedObject private var session = ServerSession.shared
+    @State private var isPicking = false
+    @State private var picked: PhotosPickerItem?
+    @State private var isSaving = false
+    @State private var error: String?
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        if let account = session.user {
+            Menu {
+                Button("Vybrat fotku", systemImage: "photo") { isPicking = true }
+                if account.avatarUrl != nil {
+                    Button("Odebrat fotku", systemImage: "trash", role: .destructive) { save { nil } }
+                }
+            } label: {
+                UserAvatarView(user: user, size: size, showsBorder: false, photo: account.avatarUrl)
+                    .overlay { if isSaving { Circle().fill(.black.opacity(0.45)).overlay { ProgressView().tint(.white) } } }
+                    .overlay(alignment: .bottomTrailing) {
+                        Image(systemName: "camera.fill")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(SkrblaTheme.ink)
+                            .frame(width: 32, height: 32)
+                            .background(SkrblaTheme.lime, in: Circle())
+                            .overlay { Circle().strokeBorder(SkrblaTheme.background(colorScheme), lineWidth: 2) }
+                    }
+            }
+            .disabled(isSaving)
+            .accessibilityLabel("Změnit profilovou fotku")
+            .photosPicker(isPresented: $isPicking, selection: $picked, matching: .images)
+            .onChange(of: picked) { _, item in
+                guard let item else { return }
+                picked = nil
+                save {
+                    guard let data = try? await item.loadTransferable(type: Data.self),
+                          let jpeg = await ChatMediaPrep.photo(data, side: 1024) else { throw ChatMediaProblem.unreadable }
+                    return Self.square(jpeg)
+                }
+            }
+            .alert("Fotku se nepodařilo změnit", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text(error ?? "")
+            }
+        } else {
+            UserAvatarView(user: user, size: size, showsBorder: false)
+        }
+    }
+
+    private func save(_ photo: @escaping () async throws -> Data?) {
+        isSaving = true
+        Task {
+            do {
+                try await session.setAvatar(try await photo())
+            } catch {
+                self.error = (error as? ChatMediaProblem)?.detail ?? error.localizedDescription
+            }
+            isSaving = false
+        }
+    }
+
+    /// Čtverec ze středu fotky, 512 bodů.
+    private static func square(_ jpeg: Data) -> Data? {
+        guard let image = UIImage(data: jpeg) else { return nil }
+        let side = 512.0
+        let scale = side / min(image.size.width, image.size.height)
+        let size = CGSize(width: image.size.width * scale, height: image.size.height * scale)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        return UIGraphicsImageRenderer(size: CGSize(width: side, height: side), format: format).jpegData(withCompressionQuality: 0.85) { _ in
+            image.draw(in: CGRect(origin: CGPoint(x: (side - size.width) / 2, y: (side - size.height) / 2), size: size))
+        }
     }
 }
 

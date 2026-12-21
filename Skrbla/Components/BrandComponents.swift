@@ -9,6 +9,16 @@ struct UserAvatarView: View {
     let user: LocalUser?
     var size: CGFloat = 44
     var showsBorder: Bool = true
+    /// Adresa fotky. Vlastní účet si ji najde sám.
+    var photo: String?
+
+    @ObservedObject private var session = ServerSession.shared
+
+    private var photoURL: String? {
+        if let photo { return photo }
+        guard let account = session.user, account.email == user?.email else { return nil }
+        return account.avatarUrl
+    }
 
     var body: some View {
         ZStack {
@@ -26,6 +36,7 @@ struct UserAvatarView: View {
             Text(user?.initials ?? "S")
                 .font(.system(size: size * 0.36, weight: .bold))
                 .foregroundStyle(.white)
+            if let photoURL { RemotePhoto(url: photoURL) }
         }
         .frame(width: size, height: size)
         .clipShape(Circle())
@@ -35,6 +46,29 @@ struct UserAvatarView: View {
                     .strokeBorder(Color.white.opacity(0.28), lineWidth: 1)
             }
         }
+    }
+}
+
+/// Fotka z adresy. Drží se v paměti, takže při posouvání seznamu neproblikne.
+private struct RemotePhoto: View {
+    let url: String
+
+    @State private var loaded: (url: String, image: UIImage)?
+    private static let cache = NSCache<NSString, UIImage>()
+
+    var body: some View {
+        let image = loaded?.url == url ? loaded?.image : Self.cache.object(forKey: url as NSString)
+        Color.clear
+            .overlay {
+                if let image { Image(uiImage: image).resizable().scaledToFill() }
+            }
+            .task(id: url) {
+                guard Self.cache.object(forKey: url as NSString) == nil, let address = URL(string: url),
+                      let (data, _) = try? await URLSession.shared.data(from: address),
+                      let image = await UIImage(data: data)?.byPreparingForDisplay() else { return }
+                Self.cache.setObject(image, forKey: url as NSString)
+                loaded = (url, image)
+            }
     }
 }
 

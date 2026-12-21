@@ -9,7 +9,7 @@ enum AppTab: Hashable {
     case home
     case history
     case add
-    case subscriptions
+    case messages
     case profile
 
     var title: String {
@@ -17,7 +17,7 @@ enum AppTab: Hashable {
         case .home: return "Domů"
         case .history: return "Historie"
         case .add: return "Přidat"
-        case .subscriptions: return "Předplatné"
+        case .messages: return "Zprávy"
         case .profile: return "Profil"
         }
     }
@@ -27,7 +27,7 @@ enum AppTab: Hashable {
         case .home: return "house"
         case .history: return "clock"
         case .add: return "plus"
-        case .subscriptions: return "repeat"
+        case .messages: return "bubble.left.and.bubble.right"
         case .profile: return "person"
         }
     }
@@ -93,6 +93,11 @@ struct TabMenuView: View {
     /// Každá změna má vlastní lištu i odpočet, i u stejné transakce.
     @State private var undoID = UUID()
     @State private var isTabBarCollapsed = false
+    @State private var chatStore = ChatStore.shared
+    @State private var messagesStackID = 0
+    @State private var messagesPath: [ChatPerson] = []
+    @State private var isShowingSubscriptions = false
+    @Environment(\.scenePhase) private var scenePhase
 
     // Rozdělené, jinak to překladač nestihne zkontrolovat.
     var body: some View {
@@ -103,6 +108,7 @@ struct TabMenuView: View {
         content
             .environment(\.openAddSheet, openAdd)
             .environment(\.selectAppTab, { selectedTab = $0 })
+            .environment(\.openSubscriptions, { isShowingSubscriptions = true })
             .environment(\.openExpense, { openedExpense = $0 })
             .environment(\.deleteExpense, deleteExpense)
             .environment(\.setExpenseHiddenFromHome, setHiddenFromHome)
@@ -113,7 +119,33 @@ struct TabMenuView: View {
                 guard isReady else { return }
                 pendingAdd.wrappedValue = false
                 openedExpense = nil
+                isShowingSubscriptions = false
                 openAdd(.expense)
+            }
+            // Klepnutí na oznámení o zprávě, také až po odemčení.
+            .onChange(of: chatStore.pendingPerson != nil && !launchCoverShown, initial: true) { _, isReady in
+                guard isReady, let person = chatStore.pendingPerson else { return }
+                chatStore.pendingPerson = nil
+                guard chatStore.visiblePersonID != person.id else { return }
+                openedExpense = nil
+                isShowingSubscriptions = false
+                overlay = nil
+                closeAdd()
+                // Obrazovky překryté jinou se nepřekreslují, záložka se proto postaví znovu.
+                messagesPath = [person]
+                messagesStackID += 1
+                selectedTab = .messages
+            }
+            // Zamčená aplikace se jako aktivní nehlásí.
+            .task(id: scenePhase == .active && !launchCoverShown) {
+                guard scenePhase == .active, !launchCoverShown else { return }
+                while !Task.isCancelled {
+                    await chatStore.reportActive()
+                    try? await Task.sleep(for: .seconds(30))
+                }
+            }
+            .onChange(of: scenePhase) { _, phase in
+                if phase == .background { chatStore.reportAway() }
             }
     }
 
@@ -198,6 +230,7 @@ struct TabMenuView: View {
         .environment(\.setTabBarCollapsed, { if isTabBarCollapsed != $0 { isTabBarCollapsed = $0 } })
         // Nativní panel leží nad zámkem aplikace, proto má obsah `hiddenWhenLocked()`.
         .sheet(item: $openedExpense) { ExpenseDetailView(expense: $0) }
+        .sheet(isPresented: $isShowingSubscriptions) { SubscriptionView().hiddenWhenLocked() }
         .onChange(of: selectedTab) { isTabBarCollapsed = false }
         .animation(.homeOverlay, value: overlay)
         .background {
@@ -349,9 +382,11 @@ struct TabMenuView: View {
                     .accessibilityLabel(AppTab.add.title)
             }
 
-            Tab(value: AppTab.subscriptions) {
-                SubscriptionView()
-            } label: { Label(AppTab.subscriptions.title, systemImage: AppTab.subscriptions.systemImage) }
+            Tab(value: AppTab.messages) {
+                NavigationStack(path: $messagesPath) { MessagesView(path: $messagesPath) }
+                    .id(messagesStackID)
+            } label: { Label(AppTab.messages.title, systemImage: AppTab.messages.systemImage) }
+            .badge(chatStore.unread + chatStore.requestCount)
 
             Tab(value: AppTab.profile) {
                 NavigationStack { ProfileView() }

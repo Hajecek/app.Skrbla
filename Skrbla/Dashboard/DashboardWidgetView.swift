@@ -17,6 +17,7 @@ struct DashboardWidgetCard: View {
 
     @Environment(\.openHomeOverlay) private var openHomeOverlay
     @Environment(\.selectAppTab) private var selectAppTab
+    @Environment(\.openSubscriptions) private var openSubscriptions
 
     var body: some View {
         let content = DashboardWidgetView(widget: widget, finance: finance, isHidden: isHidden)
@@ -35,7 +36,7 @@ struct DashboardWidgetCard: View {
         switch widget.kind {
         case .recent, .largest, .quickActions: return nil
         case .safeDaily, .today, .budget: return openSettings
-        case .upcoming, .subscriptions: return { selectAppTab?(.subscriptions) }
+        case .upcoming, .subscriptions: return { openSubscriptions?() }
         case .assistant, .savingsRadar: return { openHomeOverlay?(.assistant) }
         default: return { openHomeOverlay?(.analytics) }
         }

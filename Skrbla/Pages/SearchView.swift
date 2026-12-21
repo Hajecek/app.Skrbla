@@ -12,6 +12,7 @@ struct SearchView: View {
     @Environment(\.openHomeOverlay) private var openHomeOverlay
     @Environment(\.openExpense) private var openExpense
     @Environment(\.selectAppTab) private var selectAppTab
+    @Environment(\.openSubscriptions) private var openSubscriptions
     @Environment(\.searchRevealProgress) private var reveal
     @Environment(\.isSearchFieldActive) private var isFieldActive
     @State private var text = ""
@@ -114,7 +115,10 @@ struct SearchView: View {
     private var shortcuts: some View {
         HStack(alignment: .top, spacing: 0) {
             shortcut("Historie", "clock") { go(to: .history) }
-            shortcut("Předplatné", "repeat") { go(to: .subscriptions) }
+            shortcut("Předplatné", "repeat") {
+                onClose()
+                openSubscriptions?()
+            }
             shortcut("Analýzy", "chart.pie.fill") { openHomeOverlay?(.analytics) }
             shortcut("Profil", "person.fill") { go(to: .profile) }
         }

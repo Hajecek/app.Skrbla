@@ -20,6 +20,7 @@ struct AnalyticsView: View {
     @EnvironmentObject private var financeStore: FinanceStore
     @EnvironmentObject private var authState: AuthState
     @Environment(\.selectAppTab) private var selectAppTab
+    @Environment(\.openSubscriptions) private var openSubscriptions
     @AppStorage("analytics.style.expenses") private var expensesStyle: AnalyticsChartStyle = .line
     @State private var span: AnalyticsSpan = .month
     @State private var selectedStart: Date?
@@ -378,7 +379,7 @@ struct AnalyticsView: View {
 
             tool("Rozpočet", "Měj přehled o svých výdajích", "target") { isShowingSettings = true }
             tool("Předplatné", "Spravuj všechna předplatná na jednom místě", "calendar") {
-                selectAppTab?(.subscriptions)
+                openSubscriptions?()
                 onClose()
             }
         }

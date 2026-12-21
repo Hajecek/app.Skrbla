@@ -119,6 +119,15 @@ class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDele
             object: nil,
             userInfo: userInfo as? [String: Any]
         )
+        if let person = ChatStore.person(from: userInfo) {
+            Task { @MainActor in
+                // Zpráva v otevřeném chatu se ukáže sama.
+                let isOpen = ChatStore.shared.visiblePersonID == person.id
+                completionHandler(isOpen ? [] : [.banner, .list, .sound, .badge])
+                await ChatStore.shared.refreshCounts()
+            }
+            return
+        }
         completionHandler([.banner, .list, .sound, .badge])
     }
 
@@ -133,6 +142,9 @@ class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDele
             object: nil,
             userInfo: userInfo as? [String: Any]
         )
+        if let person = ChatStore.person(from: userInfo) {
+            Task { @MainActor in ChatStore.shared.pendingPerson = person }
+        }
         completionHandler()
     }
 
@@ -146,6 +158,14 @@ class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDele
             object: nil,
             userInfo: userInfo as? [String: Any]
         )
+        if ChatStore.person(from: userInfo) != nil {
+            Task { @MainActor in
+                // Dotaz na server pisateli potvrdí doručení, i když je aplikace na pozadí.
+                await ChatStore.shared.refreshCounts()
+                completionHandler(.newData)
+            }
+            return
+        }
         completionHandler(.newData)
     }
 

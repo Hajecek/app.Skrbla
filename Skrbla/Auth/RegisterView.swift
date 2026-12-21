@@ -6,6 +6,9 @@
 import SwiftUI
 
 struct RegisterView: View {
+    /// Uživatel už v aplikaci je, jen si k ní zakládá účet na serveru.
+    var connectsOnly = false
+
     @EnvironmentObject private var authState: AuthState
     @Environment(\.dismiss) private var dismiss
 
@@ -30,9 +33,11 @@ struct RegisterView: View {
                     }
                     .padding(.top, 8)
 
-                    AuthProviderButtons()
+                    if !connectsOnly {
+                        AuthProviderButtons()
 
-                    SkrblaOrDivider(title: "nebo e-mailem")
+                        SkrblaOrDivider(title: "nebo e-mailem")
+                    }
 
                     HStack(alignment: .top, spacing: 12) {
                         TextField("Jméno", text: $firstName)
@@ -51,7 +56,7 @@ struct RegisterView: View {
                         .skrblaField()
 
                     SkrblaPasswordField(title: "Heslo", text: $password, isNew: true)
-                    Text("Aspoň 4 znaky.")
+                    Text("Aspoň 8 znaků, písmeno i číslice.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                     SkrblaPasswordField(title: "Heslo znovu", text: $confirmation, isNew: true)
@@ -106,7 +111,11 @@ struct RegisterView: View {
         if name.count < 2 { return "Zadej jméno." }
         let cleanEmail = email.trimmingCharacters(in: .whitespacesAndNewlines)
         if !cleanEmail.contains("@") || !cleanEmail.contains(".") { return "Zadej platný e-mail." }
-        if password.count < 4 { return "Heslo musí mít aspoň 4 znaky." }
+        if password.count < 8 { return "Heslo musí mít aspoň 8 znaků." }
+        if password.range(of: "[A-Za-z]", options: .regularExpression) == nil
+            || password.range(of: "[0-9]", options: .regularExpression) == nil {
+            return "Heslo musí obsahovat písmeno i číslici."
+        }
         if password != confirmation { return "Hesla se neshodují." }
         return nil
     }
@@ -114,18 +123,15 @@ struct RegisterView: View {
     private func register() {
         isLoading = true
         errorMessage = nil
-        let fullName = [firstName, lastName]
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { !$0.isEmpty }
-            .joined(separator: " ")
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
-            let ok = authState.logIn(email: email, password: password, name: fullName)
+        Task {
+            errorMessage = await authState.register(
+                firstName: firstName.trimmingCharacters(in: .whitespacesAndNewlines),
+                lastName: lastName.trimmingCharacters(in: .whitespacesAndNewlines),
+                email: email.trimmingCharacters(in: .whitespacesAndNewlines),
+                password: password
+            )
             isLoading = false
-            if ok {
-                dismiss()
-            } else {
-                errorMessage = "Kontrola údajů selhala. Zkus to znovu."
-            }
+            if errorMessage == nil { dismiss() }
         }
     }
 }

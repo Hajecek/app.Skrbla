@@ -16,6 +16,7 @@ struct HomeView: View {
     @Environment(\.openExpense) private var openExpense
     @Environment(\.isSearchFieldActive) private var isSearchFieldActive
     @Environment(\.selectAppTab) private var selectAppTab
+    @Environment(\.openSubscriptions) private var openSubscriptions
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.launchCoverShown) private var launchCoverShown
@@ -425,7 +426,7 @@ struct HomeView: View {
                         systemImage: "repeat",
                         colors: [Color(hex: 0x5B2A9E), Color(hex: 0x1B1030)]
                     ) {
-                        selectAppTab?(.subscriptions)
+                        openSubscriptions?()
                     }
                     .containerRelativeFrame(.horizontal)
                     .id(0)
@@ -488,7 +489,7 @@ struct HomeView: View {
                 monthRow("Výdaje", "arrow.up.right", Color(hex: 0xB44CF0), value: financeStore.thisMonthSpent)
             }
             Button {
-                selectAppTab?(.subscriptions)
+                openSubscriptions?()
             } label: {
                 monthRow(
                     "Předplatné", "repeat", Color(hex: 0xFF6D33),

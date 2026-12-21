@@ -2,7 +2,7 @@
 //  AuthState.swift
 //  Skrbla
 //
-//  Globální stav přihlášení – lokálně perzistovaný (bez API).
+//  Globální stav přihlášení. E-mail se ověřuje na serveru, Apple, Google a host jsou zatím jen v telefonu.
 //
 
 import Combine
@@ -15,6 +15,7 @@ final class AuthState: ObservableObject {
     private let loggedInKey = "Skrbla.isLoggedIn"
     private let userKey = "Skrbla.currentUser"
     private let appleProfilesKey = "Skrbla.appleProfiles"
+    private static let guestEmail = "host@skrbla.local"
     private let appleSignIn = AppleSignIn()
 
     @Published var isBusy = false
@@ -58,27 +59,34 @@ final class AuthState: ObservableObject {
         isLoggedIn = value
     }
 
-    func logIn(email: String, password: String, name: String? = nil) -> Bool {
-        let cleanEmail = email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let cleanPassword = password.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !cleanEmail.isEmpty, cleanPassword.count >= 4 else { return false }
+    /// Přihlášení účtem na serveru. Vrátí text chyby, nebo `nil`.
+    func logIn(email: String, password: String) async -> String? {
+        await connect { try await ServerSession.shared.logIn(email: email, password: password) }
+    }
 
-        let displayName: String
-        if let name, !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            displayName = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        } else if let existing = currentUser, existing.email == cleanEmail {
-            displayName = existing.name
-        } else {
-            displayName = cleanEmail.split(separator: "@").first.map(String.init) ?? "Uživatel"
+    func register(firstName: String, lastName: String, email: String, password: String) async -> String? {
+        await connect {
+            try await ServerSession.shared.register(firstName: firstName, lastName: lastName, email: email, password: password)
         }
+    }
 
-        let user = LocalUser(name: displayName, email: cleanEmail)
-        setLoggedIn(true, user: user)
-        return true
+    private func connect(_ request: () async throws -> ServerUser) async -> String? {
+        do {
+            let account = try await request()
+            if !isLoggedIn {
+                setLoggedIn(true, user: LocalUser(name: account.displayName, email: account.email))
+            } else if currentUser?.email == Self.guestEmail {
+                // Host dostane jméno a e-mail účtu, jeho data v telefonu zůstanou.
+                updateProfile(name: account.displayName, email: account.email)
+            }
+            return nil
+        } catch {
+            return error.localizedDescription
+        }
     }
 
     func continueAsGuest() {
-        let user = LocalUser(name: "Host", email: "host@skrbla.local")
+        let user = LocalUser(name: "Host", email: Self.guestEmail)
         setLoggedIn(true, user: user)
     }
 
@@ -91,6 +99,7 @@ final class AuthState: ObservableObject {
     }
 
     func logOut() {
+        ServerSession.shared.logOut()
         setLoggedIn(false)
         authError = nil
     }
