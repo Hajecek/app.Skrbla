@@ -105,10 +105,11 @@ private struct LimitCard: View {
 
     var body: some View {
         let mood = state.mood(isStale: isStale)
-        VStack(alignment: .leading, spacing: 5) {
-            LimitHeadline(state: state, isStale: isStale)
+        VStack(alignment: .leading, spacing: isIsland ? 12 : 5) {
+            LimitHeadline(state: state, isStale: isStale, size: isIsland ? 44 : 34)
             LimitBar(state: state)
-            LastExpenseRow(state: state)
+            // V ostrovu stačí částka a maskot, celý se otevírá ťuknutím.
+            if !isIsland { LastExpenseRow(state: state) }
         }
         // Ostrov má kulatější rohy.
         .padding(.leading, isIsland ? 26 : 16)
@@ -154,6 +155,7 @@ private struct MoodyMascot: View {
 private struct LimitHeadline: View {
     let state: LimitState
     let isStale: Bool
+    let size: CGFloat
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -162,7 +164,7 @@ private struct LimitHeadline: View {
                 .foregroundStyle(.white.opacity(0.9))
                 .contentTransition(.opacity)
             Text(state.headlineText)
-                .font(.system(size: 34, weight: .medium, design: .rounded))
+                .font(.system(size: size, weight: .medium, design: .rounded))
                 .monospacedDigit()
                 .foregroundStyle(.white)
                 .contentTransition(.numericText(value: state.hidesAmounts ? state.share : state.remaining))
