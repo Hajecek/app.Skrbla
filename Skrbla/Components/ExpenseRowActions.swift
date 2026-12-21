@@ -52,6 +52,7 @@ private struct ExpenseRowActions: ViewModifier {
     @Environment(\.expenseSwipe) private var swipe
     @Environment(\.openSplit) private var openSplit
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var colorScheme
 
     @State private var offset: CGFloat = 0
     @State private var dragStart: CGFloat = 0
@@ -64,6 +65,8 @@ private struct ExpenseRowActions: ViewModifier {
         var value: CGRect?
     }
 
+    /// Stejné zaoblení jako karta, aby pozadí řádku nepřečnívalo přes její rohy.
+    private static let shape = RoundedRectangle(cornerRadius: 28, style: .continuous)
     private static let buttonWidth: CGFloat = 72
     private static let spacing: CGFloat = 8
     private var revealWidth: CGFloat { Self.buttonWidth * 2 + Self.spacing * 3 }
@@ -81,6 +84,9 @@ private struct ExpenseRowActions: ViewModifier {
                     .opacity(isOpen ? 1 : 0)
                     .animation(.easeOut(duration: 0.15), value: isOpen)
             }
+            // Při podržení se řádek zvedne jako plná karta. Průhledný by se mísil s textem pod sebou.
+            .background(SkrblaTheme.surface(colorScheme), in: Self.shape)
+            .contentShape(.contextMenuPreview, Self.shape)
             .contextMenu {
                 menu
             } preview: {
