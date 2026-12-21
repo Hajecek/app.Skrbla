@@ -133,11 +133,10 @@ struct ManualAddView: View {
 
     var body: some View {
         ZStack(alignment: .topTrailing) {
-            ZStack(alignment: .top) {
-                Color.black
-                FlowLinesBackground()
-            }
-            .ignoresSafeArea()
+            // Pozadí samo dotyky nechytá, bez podložky by propadly na domovskou obrazovku.
+            Color.black
+                .ignoresSafeArea()
+            RippleWaveBackground()
 
             Button(action: onClose) {
                 Image(systemName: "xmark")

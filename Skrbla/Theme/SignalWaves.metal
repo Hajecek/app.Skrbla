@@ -93,3 +93,50 @@ static float3 waveRamp(float v, float3 base, float3 rim, float3 second,
     rgb += (grainHash(floor(p * 1.5)) - 0.5) * grain;
     return half4(half3(saturate(rgb)), 1.0h) * color.a;
 }
+
+/// Tekuté oblouky, které se šíří z pravého horního rohu. Stejné světlo a zrno jako `signalWaves`, jiný vzorec.
+[[ stitchable ]] half4 rippleWaves(float2 position, half4 color, float4 bounds,
+                                   float time, float opacity, float grain,
+                                   half4 base, half4 rim, half4 second,
+                                   half4 middle, half4 fourth, half4 core) {
+    float2 size = max(bounds.zw, 1.0);
+    float2 p = position - bounds.xy;
+    // Poměry drží i na šířku, kde by samotná šířka vzorec příliš zvětšila.
+    float unit = min(size.x * refHeight, size.y);
+    float2 uv = p / unit;
+    float right = size.x / unit;
+
+    // Zdroj oblouků pomalu pluje kolem rohu.
+    float2 source = float2(right + 0.02 + 0.07 * smoothNoise(float2(time * 0.10, 7.5)),
+                           -0.10 + 0.05 * smoothNoise(float2(time * 0.12, 23.5)));
+
+    // Dvojí pokřivení prostoru: z pravidelných kruhů jsou rozlité tekuté tvary.
+    float2 warp = float2(smoothNoise(uv * 2.6 + float2(time * 0.08, 41.0)),
+                         smoothNoise(uv * 2.6 + float2(63.0, -time * 0.07)));
+    float2 fine = float2(smoothNoise(uv * 4.6 + warp * 0.9 + float2(15.0, time * 0.11)),
+                         smoothNoise(uv * 4.6 + warp * 0.9 + float2(-time * 0.09, 87.0)));
+    float radius = length(uv + warp * 0.085 + fine * 0.026 - source);
+
+    // Oblouky se šíří ven a s rostoucí vzdáleností se rozestupují.
+    float ring = pow(radius, 0.82) / 0.128 - time * 0.055;
+    float band = 0.5 + 0.5 * cos(ring * 2.0 * M_PI_F);
+    band = pow(band, 1.35);
+
+    float glow = 0.85 + 0.55 * smoothNoise(uv * 2.2 + float2(time * 0.13 + 30.0, ring * 0.25));
+
+    // Syté nahoře, za částkou tlumené, pod klávesnicí už nic.
+    float depth = uv.y + 0.05 * warp.x;
+    float envelope = mix(1.0, 0.50, smoothstep(0.10, 0.34, depth))
+                   * (1.0 - smoothstep(0.26, 0.66, depth));
+
+    // Zlatá místa, která se nahodile rozsvěcejí na hřebenech.
+    float ember = smoothstep(0.05, 0.65, smoothNoise(uv * 3.4 + float2(120.0 - time * 0.12, time * 0.10)));
+
+    float value = saturate(envelope * (glow * mix(0.05, 0.72, band) + 0.42 * ember * band));
+    float3 rgb = waveRamp(value, float3(base.rgb), float3(rim.rgb), float3(second.rgb),
+                          float3(middle.rgb), float3(fourth.rgb), float3(core.rgb));
+    rgb = mix(float3(base.rgb), rgb, opacity);
+
+    rgb += (grainHash(floor(p * 1.5)) - 0.5) * grain;
+    return half4(half3(saturate(rgb)), 1.0h) * color.a;
+}
