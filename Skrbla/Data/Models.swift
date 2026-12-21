@@ -72,6 +72,8 @@ struct Expense: Identifiable, Codable, Equatable {
     var isExcludedFromAnalytics: Bool
     /// Nezobrazuje se v posledních transakcích na Domů. V Historii i v součtech zůstává.
     var isHiddenFromHome: Bool
+    /// Rozdělení mezi víc lidí.
+    var split: ExpenseSplit?
 
     init(
         id: UUID = UUID(),
@@ -82,7 +84,8 @@ struct Expense: Identifiable, Codable, Equatable {
         kind: ExpenseKind = .expense,
         date: Date = Date(),
         isExcludedFromAnalytics: Bool = false,
-        isHiddenFromHome: Bool = false
+        isHiddenFromHome: Bool = false,
+        split: ExpenseSplit? = nil
     ) {
         self.id = id
         self.title = title
@@ -93,6 +96,7 @@ struct Expense: Identifiable, Codable, Equatable {
         self.date = date
         self.isExcludedFromAnalytics = isExcludedFromAnalytics
         self.isHiddenFromHome = isHiddenFromHome
+        self.split = split
     }
 
     init(from decoder: Decoder) throws {
@@ -106,6 +110,8 @@ struct Expense: Identifiable, Codable, Equatable {
         date = try container.decode(Date.self, forKey: .date)
         isExcludedFromAnalytics = try container.decodeIfPresent(Bool.self, forKey: .isExcludedFromAnalytics) ?? false
         isHiddenFromHome = try container.decodeIfPresent(Bool.self, forKey: .isHiddenFromHome) ?? false
+        // Nečitelné rozdělení nesmí shodit načtení všech transakcí.
+        split = try? container.decodeIfPresent(ExpenseSplit.self, forKey: .split)
     }
 }
 
@@ -185,4 +191,12 @@ struct LocalUser: Codable, Equatable {
         let letters = parts.compactMap { $0.first.map(String.init) }
         return letters.joined().uppercased().isEmpty ? "S" : letters.joined().uppercased()
     }
+}
+
+/// Jiný uživatel Skrbly, jak ho posílá server.
+struct ChatPerson: Codable, Identifiable, Hashable {
+    var id: String
+    var username: String
+    var name: String
+    var avatarUrl: String?
 }

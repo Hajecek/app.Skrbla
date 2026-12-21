@@ -82,6 +82,7 @@ final class ChatStore {
         let started = epoch
         guard let counts: ChatCounts = try? await session.send("GET", "chats/unread"), started == epoch else { return }
         setCounts(counts.unread, counts.requests)
+        await SplitStore.shared.refresh()
     }
 
     /// Ohlásí, že je aplikace otevřená, a rovnou obnoví počty.
@@ -91,6 +92,7 @@ final class ChatStore {
         guard let counts: ChatCounts = try? await session.send("POST", "chats/presence", body: ["open": true]),
               started == epoch else { return }
         setCounts(counts.unread, counts.requests)
+        await SplitStore.shared.refresh()
     }
 
     /// Odchod do pozadí. Systém nechá požadavek doběhnout.

@@ -120,3 +120,179 @@ struct ChatTests {
         #expect(ChatDate.day(now.addingTimeInterval(-86_400), now: now) == "Včera")
     }
 }
+
+@MainActor
+struct SplitTests {
+    private let bara = ChatPerson(id: "b", username: "bara", name: "Bára")
+    private let cyril = ChatPerson(id: "c", username: "cyril", name: "Cyril")
+
+    private func expense(_ states: [SplitState]) -> Expense {
+        let shares = zip([bara, cyril], states).map { SplitShare(person: $0, amount: 400, state: $1) }
+        return Expense(title: "Večeře", amount: 1200, split: ExpenseSplit(id: "s", total: 1200, shares: shares))
+    }
+
+    private func answers(_ states: [SplitState]) -> [SplitShare] { expense(states).split?.shares ?? [] }
+
+    private func amounts(_ total: Double, _ friends: String...) -> SplitAmounts {
+        var amounts = SplitAmounts(total: total)
+        amounts.setFriends(friends)
+        return amounts
+    }
+
+    private func sum(_ amounts: SplitAmounts) -> Int { amounts.cents(SplitAmounts.me) + amounts.requested }
+
+    @Test func remainderStaysWithMe() {
+        let split = amounts(100, "a", "b")
+        #expect(split.cents("a") == 3333 && split.cents(SplitAmounts.me) == 3334)
+    }
+
+    @Test func othersCoverAdjustedShare() {
+        var split = amounts(1200, "a", "b")
+        split.set("a", to: 20_000)
+        #expect(split.cents("a") == 20_000 && split.cents("b") == 50_000 && split.cents(SplitAmounts.me) == 50_000)
+        // Druhá úprava první nechá být, dorovnám to já.
+        split.set("b", to: 70_000)
+        #expect(split.cents("a") == 20_000 && split.cents(SplitAmounts.me) == 30_000)
+        // Nastavení jsou všichni, uvolní se nejdéle nastavený.
+        split.set(SplitAmounts.me, to: 10_000)
+        #expect(split.cents("a") == 40_000 && split.cents("b") == 70_000)
+        split.reset()
+        #expect(split.isEqual && split.cents("a") == 40_000)
+    }
+
+    @Test func adjustedSharesAlwaysAddUp() {
+        for total in [1, 7.77, 89, 1200, 99_999.99] {
+            for count in 1...SplitLayout.maxFriends {
+                var split = SplitAmounts(total: total)
+                split.setFriends((0..<count).map(String.init))
+                for id in split.friends + [SplitAmounts.me] + split.friends.reversed() {
+                    for value in [0, split.total / 3, split.total * 2] {
+                        split.set(id, to: value)
+                        #expect(sum(split) == split.total)
+                        #expect(split.friends.allSatisfy { split.cents($0) > 0 } && split.cents(SplitAmounts.me) >= 0)
+                    }
+                }
+            }
+        }
+    }
+
+    @Test func addingFriendKeepsAdjustedShareWhenItFits() {
+        var split = amounts(1200, "a")
+        split.set("a", to: 30_000)
+        split.setFriends(["a", "b"])
+        #expect(split.cents("a") == 30_000 && split.cents("b") == 45_000)
+        split.setFriends(["b"])
+        #expect(split.isEqual && split.cents("b") == 60_000)
+        split.set("b", to: 120_000)
+        #expect(split.cents(SplitAmounts.me) == 0)
+        split.setFriends(["b", "c"])
+        #expect(split.isEqual && sum(split) == split.total)
+    }
+
+    @Test func amountDropsWithEachConfirmation() {
+        let one = expense([.pending, .pending]).applying(answers([.accepted, .pending]))
+        #expect(one.amount == 800 && one.split?.pendingCount == 1)
+        // Stejná odpověď podruhé už nic neodečte.
+        #expect(one.applying(answers([.accepted, .pending])) == one)
+        let both = one.applying(answers([.accepted, .accepted]))
+        #expect(both.amount == 400 && both.split?.total == 1200)
+    }
+
+    @Test func declinedShareStaysWithMe() {
+        let declined = expense([.pending, .pending]).applying(answers([.declined, .cancelled]))
+        #expect(declined.amount == 1200)
+        #expect(declined.split?.isOver == true && declined.canSplit)
+        #expect(!expense([.pending]).canSplit)
+    }
+
+    @Test func manualEditSurvivesConfirmation() {
+        var edited = expense([.pending, .pending])
+        edited.amount = 1300
+        #expect(edited.applying(answers([.accepted, .pending])).amount == 900)
+    }
+
+    @Test func splitSurvivesStorageAndBadDataDoesNotLoseExpense() throws {
+        let original = expense([.accepted, .pending])
+        let data = try JSONEncoder().encode(original)
+        #expect(try JSONDecoder().decode(Expense.self, from: data) == original)
+        let broken = String(decoding: data, as: UTF8.self).replacingOccurrences(of: "\"total\":1200", with: "\"total\":\"x\"")
+        let loaded = try JSONDecoder().decode(Expense.self, from: Data(broken.utf8))
+        #expect(loaded.split == nil && loaded.amount == 1200)
+    }
+
+    @Test func confirmedShareBecomesMyExpense() throws {
+        let json = """
+        {"id":"s","kind":"income","title":"Prodej kola","category":"Neznámá","total":900,"amount":450.5,"state":"accepted","occurred_at":"2026-12-20T18:00:00Z"}
+        """
+        let split = try ServerSession.decode(ChatSplit.self, Data(json.utf8))
+        let id = "0b5f1c1e-7a37-4a0f-9c0a-3d1f7a1d2c3b"
+        let expense = split.expense(messageID: id, from: bara)
+        #expect(expense.id == UUID(uuidString: id) && expense.amount == 450.5 && expense.kind == .income)
+        #expect(expense.category == .other && expense.split?.owner == bara && !expense.canSplit)
+    }
+
+    @Test func openChatUpdatesSplitState() {
+        var split = ChatSplit(id: "s", kind: "expense", title: "x", category: "Jídlo", total: 2, amount: 1, state: .pending, occurredAt: .distantPast)
+        let message = ChatMessage(id: "m", cursor: 1, clientId: "c", isMine: true, kind: .split, body: "x", split: split, isDeleted: false, createdAt: .distantPast)
+        split.state = .accepted
+        let items = ChatModel.updating([ChatSplitState(messageId: "m", split: split)], in: ChatModel.merge([], [message]))
+        #expect(items[0].message.split?.state == .accepted)
+    }
+
+    @Test func rulerCoversWholeRangeAndLandsOnRoundAmounts() {
+        for (upper, equal) in [(100, 50), (900, 500), (8_800, 4_450), (119_900, 40_000), (2_499_900, 833_333), (99_999_900, 100)] {
+            let scale = SplitScale(range: min(100, equal)...upper, equal: equal)
+            #expect(scale.length <= 2_401)
+            #expect(scale.cents(at: -20) == scale.range.lowerBound && scale.cents(at: scale.length + 20) == upper)
+            #expect(scale.cents(at: scale.x(equal)) == equal)
+            #expect(scale.major % scale.minor == 0 && CGFloat(scale.minor) * scale.density >= 8)
+            for x in stride(from: CGFloat(0), through: scale.length, by: 7) {
+                let cents = scale.cents(at: x)
+                #expect(scale.range.contains(cents))
+                #expect(cents % scale.unit == 0 || cents == equal || cents == upper || cents == scale.range.lowerBound)
+            }
+        }
+        // Tisícovku jde nastavit na korunu přesně.
+        #expect(SplitScale(range: 100...119_900, equal: 40_000).unit == 100)
+    }
+
+    @Test func blobsSettleInsidePanel() {
+        for count in 0...SplitLayout.maxFriends {
+            for (me, first, rest) in [(1.0, 1.0, 1.0), (0, 3, 1), (3, 0.1, 0.1), (0, 0.1, 2)] {
+                let weights = count == 0 ? [] : [first] + Array(repeating: rest, count: count - 1)
+                let slots = SplitLayout.slots(me: me, friends: weights, center: CGPoint(x: 191, y: SplitLayout.centerY))
+                for slot in slots.friends + [slots.me] {
+                    #expect(slot.point.x - slot.radius >= 0 && slot.point.x + slot.radius <= 382)
+                    #expect(slot.point.y - slot.radius >= 70 && slot.point.y + slot.radius <= SplitLayout.trayY - 25)
+                }
+            }
+        }
+    }
+
+    @MainActor @Test func pickedFriendIsSwallowedAndSettles() {
+        let engine = SplitEngine()
+        engine.start(center: CGPoint(x: 191, y: SplitLayout.centerY), cents: 120_000)
+        let begin = Date(timeIntervalSince1970: 0)
+        var time = 0.0
+        func run(_ seconds: Double) {
+            let end = time + seconds
+            while time < end {
+                _ = engine.frame(at: begin + time)
+                time += 1 / 60.0
+            }
+        }
+        run(2)
+        #expect(engine.blobs[SplitEngine.me].map { abs($0.radius.value - 80) < 1 } == true)
+        var split = amounts(1200, "a")
+        engine.arrange(split, origin: CGPoint(x: 80, y: SplitLayout.trayY))
+        #expect(engine.blobs["a"]?.isJoining == true)
+        run(3)
+        #expect(engine.blobs["a"]?.isJoining == false && engine.blobs["a"]?.shownAmount == 600)
+        #expect(engine.labelOpacity("a") > 0.95 && engine.labelOpacity(SplitEngine.me) > 0.95)
+        split.set("a", to: 100_000)
+        engine.arrange(split, origin: nil)
+        run(3)
+        #expect(engine.blobs["a"]!.radius.value > engine.blobs[SplitEngine.me]!.radius.value + 10)
+        #expect(engine.blob(at: engine.blobs["a"]!.point) == "a")
+    }
+}

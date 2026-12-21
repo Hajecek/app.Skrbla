@@ -80,6 +80,9 @@ struct TabMenuView: View {
     @State private var isAddSettled = false
     @State private var plusOrigin = PlusOrigin()
     @State private var openedExpense: Expense?
+    @State private var splitting: Expense?
+    /// Panel splitu zakrývá aplikaci pod sebou.
+    @State private var isSplitCovering = false
     @State private var overlay: HomeOverlay?
     /// Drží se i během zavírání, kdy už je `overlay` prázdný.
     @State private var isSearchBackdrop = false
@@ -110,6 +113,7 @@ struct TabMenuView: View {
             .environment(\.selectAppTab, { selectedTab = $0 })
             .environment(\.openSubscriptions, { isShowingSubscriptions = true })
             .environment(\.openExpense, { openedExpense = $0 })
+            .environment(\.openSplit, openSplit)
             .environment(\.deleteExpense, deleteExpense)
             .environment(\.setExpenseHiddenFromHome, setHiddenFromHome)
             .environment(\.expenseSwipe, expenseSwipe)
@@ -119,6 +123,7 @@ struct TabMenuView: View {
                 guard isReady else { return }
                 pendingAdd.wrappedValue = false
                 openedExpense = nil
+                closeSplit()
                 isShowingSubscriptions = false
                 openAdd(.expense)
             }
@@ -128,6 +133,7 @@ struct TabMenuView: View {
                 chatStore.pendingPerson = nil
                 guard chatStore.visiblePersonID != person.id else { return }
                 openedExpense = nil
+                closeSplit()
                 isShowingSubscriptions = false
                 overlay = nil
                 closeAdd()
@@ -158,7 +164,9 @@ struct TabMenuView: View {
                     fadesFirst: isSearchBackdrop
                 ))
                 .animation(.homeOverlay, value: overlay)
-                .allowsHitTesting(overlay == nil)
+                .blur(radius: isSplitCovering ? 3 : 0)
+                .allowsHitTesting(overlay == nil && !isSplitCovering)
+                .accessibilityHidden(isSplitCovering)
 
             // Samostatná vrstva: v překryvu `TabView` by klepnutí propadlo do seznamu pod ní.
             undoToast
@@ -176,8 +184,21 @@ struct TabMenuView: View {
                 overlayView(overlay)
                     .accessibilityAddTraits(.isModal)
                     .transition(overlayTransition(overlay).inertOnExit())
+                    .blur(radius: isSplitCovering ? 3 : 0)
                     .zIndex(1)
                     .id(overlay)
+            }
+
+            // Také ne sheet: panel se po odeslání mění v lištu nad aplikací.
+            if let splitting {
+                SplitPanel(expense: splitting) { covers in
+                    withAnimation(.easeOut(duration: 0.3)) { isSplitCovering = covers }
+                } onClosed: {
+                    closeSplit()
+                }
+                .transition(.identity)
+                .zIndex(1.2)
+                .id(splitting.id)
             }
 
             // Záměrně ne fullScreenCover: ten by překryl zámek aplikace i PrivacyScreen.
@@ -248,6 +269,19 @@ struct TabMenuView: View {
         .sensoryFeedback(.impact(weight: .light), trigger: addSession)
         // Vstup do SAI je cítit v ruce, ať se otevře stažením nebo z nabídky.
         .sensoryFeedback(.impact(weight: .heavy, intensity: 0.9), trigger: overlay) { _, new in new == .assistant }
+    }
+
+    // MARK: - Split
+
+    private func openSplit(_ expense: Expense) {
+        guard splitting == nil, expense.canSplit else { return }
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+        splitting = expense
+    }
+
+    private func closeSplit() {
+        splitting = nil
+        isSplitCovering = false
     }
 
     // MARK: - Smazání a skrytí

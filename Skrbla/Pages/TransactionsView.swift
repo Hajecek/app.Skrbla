@@ -532,12 +532,18 @@ private struct TransactionRow: View {
         HStack(alignment: .top, spacing: 14) {
             IconCircle(systemImage: expense.category.systemImage, color: expense.category.color)
                 .overlay(alignment: .bottomTrailing) {
-                    Image(systemName: expense.kind == .income ? "plus" : "arrow.right")
-                        .font(.system(size: 8, weight: .bold))
-                        .foregroundStyle(.black)
-                        .frame(width: 14, height: 14)
-                        .background(.white, in: Circle())
-                        .padding(2)
+                    Group {
+                        if let split = expense.split, !split.isOver {
+                            SplitBadge(split: split)
+                        } else {
+                            Image(systemName: expense.kind == .income ? "plus" : "arrow.right")
+                                .font(.system(size: 8, weight: .bold))
+                                .foregroundStyle(.black)
+                                .frame(width: 14, height: 14)
+                                .background(.white, in: Circle())
+                        }
+                    }
+                    .padding(2)
                         .background(SkrblaTheme.surface(colorScheme), in: Circle())
                         .offset(x: 4, y: 4)
                 }
@@ -554,8 +560,8 @@ private struct TransactionRow: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .blursUnderHeader(headerBottom)
-                if !expense.note.isEmpty {
-                    Text(expense.note)
+                if let detail = expense.split?.summary ?? (expense.note.isEmpty ? nil : expense.note) {
+                    Text(detail)
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
@@ -567,7 +573,7 @@ private struct TransactionRow: View {
 
             Text(isAmountHidden ? "••••" : TransactionFormat.signed(expense.signedAmount))
                 .font(.subheadline)
-                .foregroundStyle(expense.kind == .income ? SkrblaTheme.mint : .primary)
+                .foregroundStyle(SkrblaTheme.amount(expense.kind, colorScheme))
                 .lineLimit(1)
                 .blursUnderHeader(headerBottom)
         }

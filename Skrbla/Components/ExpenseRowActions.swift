@@ -50,6 +50,7 @@ private struct ExpenseRowActions: ViewModifier {
     @Environment(\.deleteExpense) private var deleteExpense
     @Environment(\.setExpenseHiddenFromHome) private var setExpenseHiddenFromHome
     @Environment(\.expenseSwipe) private var swipe
+    @Environment(\.openSplit) private var openSplit
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var offset: CGFloat = 0
@@ -122,6 +123,9 @@ private struct ExpenseRowActions: ViewModifier {
     @ViewBuilder
     private var menu: some View {
         Button("Otevřít detail", systemImage: "doc.text.magnifyingglass", action: onOpen)
+        if expense.canSplit, let openSplit {
+            Button("Split", systemImage: "person.2") { openSplit(expense) }
+        }
         Button(homeTitle, systemImage: expense.isHiddenFromHome ? "eye" : "eye.slash") { toggleHome() }
         Button(
             expense.isExcludedFromAnalytics ? "Počítat do analýz" : "Nepočítat do analýz",
@@ -314,7 +318,7 @@ private struct ExpensePreviewCard: View {
 
             Text(isAmountHidden ? "••••" : SkrblaTheme.formatSignedAmount(expense))
                 .font(.system(size: 34, weight: .bold, design: .rounded))
-                .foregroundStyle(expense.kind == .income ? SkrblaTheme.mint : .primary)
+                .foregroundStyle(SkrblaTheme.amount(expense.kind, colorScheme))
                 .lineLimit(1)
                 .minimumScaleFactor(0.6)
                 .padding(.top, 4)

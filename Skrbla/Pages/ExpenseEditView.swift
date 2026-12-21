@@ -78,6 +78,8 @@ struct ExpenseEditView: View {
         expense.amount = amount
         expense.title = expense.title.trimmingCharacters(in: .whitespacesAndNewlines)
         expense.note = expense.note.trimmingCharacters(in: .whitespacesAndNewlines)
+        // Během úprav mohl někdo potvrdit svůj podíl.
+        expense.split = financeStore.expenses.first { $0.id == expense.id }?.split
         financeStore.updateExpense(expense)
         dismiss()
     }

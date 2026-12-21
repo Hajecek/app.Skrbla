@@ -86,6 +86,7 @@
 				Data/MascotMood.swift,
 				Data/Models.swift,
 				Data/WidgetSummary.swift,
+				Split/ExpenseSplit.swift,
 				Theme/SkrblaTheme.swift,
 			);
 			target = 07906B612E723CE300F865B6 /* SkrblaWidgetExtension */;

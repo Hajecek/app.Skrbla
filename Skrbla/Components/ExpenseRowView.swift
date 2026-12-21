@@ -25,11 +25,7 @@ struct ExpenseRowView: View {
         HStack(alignment: .top, spacing: 16) {
             IconCircle(systemImage: expense.category.systemImage, color: expense.category.color)
                 .overlay(alignment: .bottomTrailing) {
-                    Image(systemName: expense.kind == .income ? "arrow.down.left" : "arrow.right")
-                        .font(.system(size: 8, weight: .bold))
-                        .foregroundStyle(.black)
-                        .frame(width: 16, height: 16)
-                        .background(.white, in: Circle())
+                    badge
                         .padding(2)
                         .background(SkrblaTheme.surface(colorScheme), in: Circle())
                         .offset(x: 5, y: 5)
@@ -45,7 +41,7 @@ struct ExpenseRowView: View {
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
-                Text(expense.note.isEmpty ? expense.category.rawValue : expense.note)
+                Text(expense.split?.summary ?? (expense.note.isEmpty ? expense.category.rawValue : expense.note))
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
@@ -55,11 +51,24 @@ struct ExpenseRowView: View {
 
             amount
                 .font(.body)
-                .foregroundStyle(expense.kind == .income ? SkrblaTheme.mint : .primary)
+                .foregroundStyle(SkrblaTheme.amount(expense.kind, colorScheme))
                 .lineLimit(1)
         }
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
+    }
+
+    @ViewBuilder
+    private var badge: some View {
+        if let split = expense.split, !split.isOver {
+            SplitBadge(split: split)
+        } else {
+            Image(systemName: expense.kind == .income ? "arrow.down.left" : "arrow.right")
+                .font(.system(size: 8, weight: .bold))
+                .foregroundStyle(.black)
+                .frame(width: 16, height: 16)
+                .background(.white, in: Circle())
+        }
     }
 
     @ViewBuilder

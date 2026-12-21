@@ -46,6 +46,11 @@ enum SkrblaTheme {
         scheme == .dark ? .white : ink
     }
 
+    /// Částka v seznamu transakcí: příjem zeleně, výdaj jen jemně červeně.
+    static func amount(_ kind: ExpenseKind, _ scheme: ColorScheme) -> Color {
+        kind == .income ? mint : Color(hex: scheme == .dark ? 0xFF8A92 : 0xDB5661)
+    }
+
     static func positive(_ scheme: ColorScheme) -> Color {
         scheme == .dark ? lime : limeDeep
     }

@@ -7,15 +7,8 @@
 
 import Foundation
 
-struct ChatPerson: Codable, Identifiable, Hashable {
-    var id: String
-    var username: String
-    var name: String
-    var avatarUrl: String?
-}
-
 enum ChatKind: String, Decodable {
-    case text, photo, video, voice
+    case text, photo, video, voice, split
     /// Druh z novějšího serveru, ukáže se jen text.
     case unknown
 
@@ -29,6 +22,7 @@ enum ChatKind: String, Decodable {
         case .photo: return "Fotka"
         case .video: return "Video"
         case .voice: return "Hlasová zpráva"
+        case .split: return "Rozdělení"
         case .unknown: return "Zpráva z novější verze aplikace"
         }
     }
@@ -71,6 +65,8 @@ struct ChatMessage: Decodable, Identifiable, Equatable {
     var body: String
     var media: ChatAttachment?
     var replyTo: ChatQuote?
+    /// Podíl z rozdělené transakce.
+    var split: ChatSplit?
     var isDeleted: Bool
     var createdAt: Date
 
@@ -118,7 +114,14 @@ struct ChatPage: Decodable {
     var messages: [ChatMessage]
     /// Nedávno smazané zprávy, i ty starší než kurzor.
     var deleted: [String]
+    /// Současný stav podílů v konverzaci, i u starších zpráv.
+    var splits: [ChatSplitState]?
     var hasMore: Bool
+}
+
+struct ChatSplitState: Decodable {
+    var messageId: String
+    var split: ChatSplit
 }
 
 struct ChatWith: Decodable {
@@ -130,6 +133,27 @@ struct ChatWith: Decodable {
 struct ChatSent: Decodable {
     var conversation: ChatConversation
     var message: ChatMessage
+}
+
+/// Podíl ve zprávě v chatu.
+struct ChatSplit: Decodable, Equatable {
+    var id: String
+    var kind: String
+    var title: String
+    var category: String
+    var total: Double
+    var amount: Double
+    var state: SplitState
+    var occurredAt: Date
+
+    /// Moje transakce z potvrzeného podílu. Id má podle zprávy, dvakrát se nezapíše.
+    func expense(messageID: String, from owner: ChatPerson) -> Expense {
+        Expense(
+            id: UUID(uuidString: messageID) ?? UUID(), title: title, amount: amount,
+            category: ExpenseCategory(rawValue: category) ?? .other, kind: kind == "income" ? .income : .expense,
+            date: occurredAt, split: ExpenseSplit(id: id, total: total, owner: owner)
+        )
+    }
 }
 
 enum ChatReportReason: String, CaseIterable, Identifiable {

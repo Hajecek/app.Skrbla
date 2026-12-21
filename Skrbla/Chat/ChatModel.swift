@@ -100,6 +100,7 @@ final class ChatModel {
                 let page: ChatPage = try await session.send("GET", "chats/\(conversationID)/messages")
                 items = Self.merge(items, page.messages)
                 hasMore = page.hasMore
+                recordSplits()
                 apply(page.conversation)
                 markRead()
             }
@@ -130,8 +131,11 @@ final class ChatModel {
             let page: ChatPage = try await session.send(
                 "GET", "chats/\(conversationID)/messages", query: ["after": String(after)]
             )
-            let merged = Self.removing(page.deleted, from: Self.merge(items, page.messages))
-            if merged != items { items = merged }
+            let merged = Self.updating(page.splits ?? [], in: Self.removing(page.deleted, from: Self.merge(items, page.messages)))
+            if merged != items {
+                items = merged
+                recordSplits()
+            }
             forget(page.deleted)
             apply(page.conversation)
             markRead()
@@ -189,6 +193,7 @@ final class ChatModel {
                 item.message.isDeleted = true
                 item.message.body = ""
                 item.message.media = nil
+                item.message.split = nil
                 item.message.replyTo = nil
             }
             // Smazaná zpráva nesmí zůstat čitelná ani v citaci.
@@ -197,6 +202,30 @@ final class ChatModel {
                 item.message.replyTo?.body = ""
             }
             return item
+        }
+    }
+
+    nonisolated static func updating(_ splits: [ChatSplitState], in items: [Item]) -> [Item] {
+        guard !splits.isEmpty else { return items }
+        let states = Dictionary(splits.map { ($0.messageId, $0.split) }) { first, _ in first }
+        return items.map { item in
+            var item = item
+            if !item.message.isDeleted, let split = states[item.message.id] { item.message.split = split }
+            return item
+        }
+    }
+
+    /// Odpověď na rozdělení se hned promítne do transakcí.
+    private func recordSplits() {
+        guard items.contains(where: { $0.message.split != nil }) else { return }
+        items.forEach { SplitStore.shared.record($0.message, from: other) }
+        Task { await SplitStore.shared.refresh() }
+    }
+
+    func answerSplit(_ item: Item, accepts: Bool) async {
+        await act {
+            let message = try await SplitStore.shared.answer(item.message, from: other, accepts: accepts)
+            items = Self.merge(items, [message])
         }
     }
 

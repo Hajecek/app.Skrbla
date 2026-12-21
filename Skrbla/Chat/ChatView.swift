@@ -232,6 +232,8 @@ struct ChatView: View {
                     viewing = item
                 } onOpenQuote: { id in
                     Task { await jump(to: id) }
+                } onAnswerSplit: { accepts in
+                    await model.answerSplit(item, accepts: accepts)
                 }
                 .contextMenu { actions(item) }
                 .accessibilityHint(delivery?.title ?? "")
@@ -274,7 +276,7 @@ struct ChatView: View {
             if canReply(item) {
                 Button("Odpovědět", systemImage: "arrowshape.turn.up.left") { model.replyingTo = item.message }
             }
-            if !item.message.body.isEmpty {
+            if !item.message.body.isEmpty, item.message.split == nil {
                 Button("Kopírovat", systemImage: "doc.on.doc") { UIPasteboard.general.string = item.message.body }
             }
             if item.status == .failed {

@@ -47,6 +47,7 @@ struct ExpenseDetailView: View {
                 actions
                     .padding(.top, 8)
                     .padding(.bottom, 4)
+                if let split = expense.split { splitCard(split) }
                 if !expense.note.isEmpty { noteCard }
                 accountCard
                 analyticsCard
@@ -134,12 +135,18 @@ struct ExpenseDetailView: View {
                 .frame(width: 72, height: 72)
                 .background(expense.category.color, in: Circle())
                 .overlay(alignment: .bottomTrailing) {
-                    Image(systemName: expense.kind == .income ? "arrow.down.left" : "arrow.right")
-                        .font(.system(size: 12, weight: .bold))
-                        .foregroundStyle(.black)
-                        .frame(width: 24, height: 24)
-                        .background(.white, in: Circle())
-                        .offset(x: 4, y: 4)
+                    Group {
+                        if let split = expense.split, !split.isOver {
+                            SplitBadge(split: split, size: 24)
+                        } else {
+                            Image(systemName: expense.kind == .income ? "arrow.down.left" : "arrow.right")
+                                .font(.system(size: 12, weight: .bold))
+                                .foregroundStyle(.black)
+                                .frame(width: 24, height: 24)
+                                .background(.white, in: Circle())
+                        }
+                    }
+                    .offset(x: 4, y: 4)
                 }
                 .accessibilityHidden(true)
 
@@ -211,6 +218,35 @@ struct ExpenseDetailView: View {
     }
 
     // MARK: - Karty
+
+    private func splitCard(_ split: ExpenseSplit) -> some View {
+        VStack(spacing: 0) {
+            row(split.owner == nil ? "Původní částka" : "Celá částka") {
+                Text(SkrblaTheme.formatCurrency(split.total))
+            }
+            if let owner = split.owner {
+                row("Rozdělil/a") { Text(owner.name) }
+            }
+            ForEach(split.shares) { share in
+                HStack(spacing: 12) {
+                    PersonAvatar(person: share.person, size: 32)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(share.person.name).fontWeight(.medium).lineLimit(1)
+                        Text(share.state.title)
+                            .font(.footnote)
+                            .foregroundStyle(share.state == .accepted ? AnyShapeStyle(SkrblaTheme.positive(colorScheme)) : AnyShapeStyle(.secondary))
+                    }
+                    Spacer(minLength: 0)
+                    Text(SkrblaTheme.formatCurrency(share.amount))
+                        .foregroundStyle(share.state == .declined || share.state == .cancelled ? .secondary : .primary)
+                }
+                .font(.subheadline)
+                .frame(minHeight: 52)
+                .accessibilityElement(children: .combine)
+            }
+        }
+        .panelCard()
+    }
 
     private var noteCard: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -332,6 +368,8 @@ struct ExpenseDetailView: View {
         var copy = expense
         copy.id = UUID()
         copy.date = Date()
+        // Nová platba ještě rozdělená není.
+        copy.split = nil
         financeStore.addExpense(copy)
         withAnimation(.smooth) { snapshot = copy }
     }
@@ -468,6 +506,7 @@ private struct RelatedExpensesPanel: View {
 struct CategoryGlow: View {
     let color: Color
     var radius: CGFloat = 330
+    var centerX: CGFloat = 0.6
 
     var body: some View {
         RadialGradient(
@@ -476,7 +515,7 @@ struct CategoryGlow: View {
                 .init(color: color.opacity(0.32), location: 0.45),
                 .init(color: color.opacity(0), location: 1)
             ],
-            center: UnitPoint(x: 0.6, y: 0),
+            center: UnitPoint(x: centerX, y: 0),
             startRadius: 0,
             endRadius: radius
         )

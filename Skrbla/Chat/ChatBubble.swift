@@ -13,12 +13,15 @@ struct ChatBubble: View {
     var isHighlighted = false
     let onOpenMedia: () -> Void
     let onOpenQuote: (String) -> Void
+    let onAnswerSplit: (Bool) async -> Void
 
     @Environment(\.colorScheme) private var colorScheme
 
     private var message: ChatMessage { item.message }
     private var isMine: Bool { message.isMine }
-    private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: 20, style: .continuous) }
+    private var shape: RoundedRectangle {
+        message.split != nil && !message.isDeleted ? SplitCard.shape : RoundedRectangle(cornerRadius: 20, style: .continuous)
+    }
 
     var body: some View {
         content
@@ -39,7 +42,11 @@ struct ChatBubble: View {
                 .overlay(shape.strokeBorder(.primary.opacity(0.15)))
         } else {
             switch message.kind {
-            case .text, .unknown:
+            case .split where message.split != nil:
+                if let split = message.split {
+                    SplitCard(split: split, isMine: isMine, otherName: otherName, onAnswer: onAnswerSplit)
+                }
+            case .text, .unknown, .split:
                 VStack(alignment: .leading, spacing: 6) {
                     if let quote = message.replyTo { QuoteView(quote: quote, otherName: otherName, isOnLime: isMine, onOpen: onOpenQuote) }
                     Text(message.kind == .text ? message.body : message.summary)
