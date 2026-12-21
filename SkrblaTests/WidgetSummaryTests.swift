@@ -58,14 +58,61 @@ struct WidgetSummaryTests {
         #expect(today != nil && today?.limit == nil)
     }
 
-    @Test func redrawsEveryMidnightUntilEnd() {
+    @Test func weekStartsOnMondayAndIgnoresLaterExpenses() {
+        // 15. 11. 2025 je sobota.
+        let week = summary().week(at: Self.date(11, 15, 12))
+        #expect(week.first??.start == Self.date(11, 10))
+        // 3 400 Kč na 21 dní; sobotní oběd pondělní limit nezmění.
+        #expect(week.first??.limit == 161)
+        #expect(week.first??.isOver == false)
+        #expect(week[5]?.spent == 200)
+    }
+
+    @Test func daysBeforeFirstExpenseAreEmpty() {
+        let summary = WidgetSummary(
+            expenses: [Expense(title: "Oběd", amount: 200, date: Self.date(11, 13, 11))],
+            monthlyBudget: 5_000, now: Self.date(11, 15, 12)
+        )
+        #expect(summary.week(at: Self.date(11, 15)).map { $0 != nil } == [false, false, false, true, true, true, true])
+    }
+
+    @Test func framesMoveThenFollowMidnights() {
         let summary = summary()
         let now = Self.date(11, 15, 12)
-        let dates = summary.refreshDates(from: now)
-        #expect(dates.prefix(2) == [now, Self.date(11, 16)])
-        #expect(dates.last == summary.end)
-        #expect(dates.count == WidgetSummary.dayCount + 1)
+        let frames = WidgetFrame.plan(from: now, summary: summary)
+        #expect(frames.first?.date == now)
+        #expect(zip(frames, frames.dropFirst()).allSatisfy { $0.date < $1.date })
+        #expect(frames.contains { $0.date == Self.date(11, 15, 22) })
+        #expect(frames.contains { $0.date == Self.date(11, 16) })
+        #expect(frames.last?.date == summary.end)
         #expect(summary.day(at: summary.end) == nil)
+        // Po rozhýbání se maskot nikdy nezastaví uprostřed mrknutí.
+        #expect(frames.dropFirst(WidgetFrame.burst - 1).allSatisfy { $0.frame != 2 })
+    }
+
+    @Test func pokeMovesMascotAtOnce() {
+        let now = Self.date(11, 15, 12)
+        let frames = WidgetFrame.plan(from: now, summary: summary(), isPoked: true)
+        #expect(frames.first == WidgetFrame(date: now, frame: 1))
+        #expect(frames.dropFirst(WidgetFrame.burst - 2).allSatisfy { $0.frame != 2 })
+    }
+
+    @Test(arguments: [
+        (0.0, 12, MascotMood.fresh), (200, 12, .chill), (300, 12, .careful), (450, 12, .nervous),
+        (501, 12, .over), (501, 23, .over), (200, 23, .asleep), (200, 5, .asleep)
+    ])
+    func moodFollowsLimit(spent: Double, hour: Int, mood: MascotMood) {
+        let day = WidgetSummary.Day(start: Self.date(11, 15), spent: spent, limit: 500, monthSpent: 3_000)
+        #expect(MascotMood(day: day, monthlyBudget: 10_000, date: Self.date(11, 15, hour)) == mood)
+    }
+
+    @Test func moodWithoutBudgetOrNumbers() {
+        let date = Self.date(11, 15, 12)
+        var day = WidgetSummary.Day(start: date, spent: 10, limit: nil, monthSpent: 10)
+        #expect(MascotMood(day: day, monthlyBudget: 0, date: date) == .noBudget)
+        day.limit = 0
+        #expect(MascotMood(day: day, monthlyBudget: 10, date: date) == .broke)
+        #expect(MascotMood(day: nil, monthlyBudget: 10, date: date) == .away)
     }
 
     @Test func survivesSharedStorage() {

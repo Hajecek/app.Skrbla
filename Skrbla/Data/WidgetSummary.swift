@@ -17,10 +17,12 @@ struct WidgetSummary: Codable, Equatable {
         /// Nil bez nastaveného rozpočtu.
         var limit: Double?
         var monthSpent: Double
+
+        var isOver: Bool { limit.map { spent > $0 } ?? false }
     }
 
     var monthlyBudget: Double
-    /// Po sobě jdoucí dny od dneška.
+    /// Po sobě jdoucí dny od začátku týdne.
     var days: [Day]
     /// Konec posledního dne. Potom už čísla neplatí.
     var end: Date
@@ -31,9 +33,52 @@ struct WidgetSummary: Codable, Equatable {
         return days.last { $0.start <= date }
     }
 
-    /// Okamžiky, kdy se má widget překreslit: hned a pak každou půlnoc až do konce souhrnu.
-    func refreshDates(from now: Date) -> [Date] {
-        [now] + (days.map(\.start) + [end]).filter { $0 > now }
+    /// Dny od pondělí týdne, do kterého `date` spadá. Nil je den bez čísel.
+    func week(at date: Date) -> [Day?] {
+        let calendar = AnalyticsPeriod.calendar
+        let monday = AnalyticsPeriod.containing(date, span: .week).start
+        return (0..<7).map { offset in
+            let start = calendar.date(byAdding: .day, value: offset, to: monday)
+            return days.first { $0.start == start }
+        }
+    }
+}
+
+/// Kdy se má widget překreslit a který snímek pohybu maskota přitom ukázat.
+/// Nekonečnou animaci iOS widgetu nedovolí, animuje jen přechod z jednoho snímku do dalšího.
+struct WidgetFrame: Equatable {
+    var date: Date
+    var frame: Int
+
+    static let burst = 9
+    /// Hustší snímky iOS přeskakuje.
+    private static let burstStep: TimeInterval = 2
+    private static let idleStep: TimeInterval = 10 * 60
+
+    /// Po každé změně se maskot chvíli hýbe, pak se do půlnoci občas pohne a další dny čekají na nová data.
+    /// Po ťuknutí se začíná rovnou pohybem, ať maskot reaguje hned.
+    static func plan(from now: Date, summary: WidgetSummary?, isPoked: Bool = false) -> [WidgetFrame] {
+        let first = isPoked ? 1 : 0
+        var frames = (first..<burst).map {
+            WidgetFrame(date: now.addingTimeInterval(Double($0 - first) * burstStep), frame: $0 % 4)
+        }
+        guard let summary, let last = frames.last?.date else { return frames }
+
+        let calendar = AnalyticsPeriod.calendar
+        let midnight = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: now)) ?? now
+        // Celé desetiminuty, aby přesně vyšel i začátek noci.
+        var date = Date(timeIntervalSinceReferenceDate:
+            (last.timeIntervalSinceReferenceDate / idleStep).rounded(.up) * idleStep)
+        if date <= last { date += idleStep }
+        var index = 0
+        while date < min(midnight, summary.end) {
+            // Snímek 2 je mrknutí, se zavřenýma očima by maskot zůstat neměl.
+            frames.append(WidgetFrame(date: date, frame: [1, 0, 3, 0][index % 4]))
+            date += idleStep
+            index += 1
+        }
+        let later = (summary.days.map(\.start) + [summary.end]).filter { $0 > now && $0 > last }
+        return frames + later.map { WidgetFrame(date: $0, frame: 0) }
     }
 }
 

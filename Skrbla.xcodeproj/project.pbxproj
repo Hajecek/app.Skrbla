@@ -82,6 +82,8 @@
 			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
 			membershipExceptions = (
 				Data/AddExpenseIntent.swift,
+				Data/AnalyticsData.swift,
+				Data/MascotMood.swift,
 				Data/Models.swift,
 				Data/WidgetSummary.swift,
 				Theme/SkrblaTheme.swift,

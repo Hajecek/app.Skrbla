@@ -2,36 +2,46 @@
 //  SkrblaWidget.swift
 //  SkrblaWidget
 //
-//  Dnešní útrata proti dennímu limitu a stav měsíčního rozpočtu. Čísla připravuje aplikace,
+//  Dnešní útrata proti dennímu limitu a maskot, který na ni reaguje. Čísla připravuje aplikace,
 //  widget je jen čte z App Group.
 //
 
+import AppIntents
 import SwiftUI
 import WidgetKit
 
 struct SummaryEntry: TimelineEntry {
     let date: Date
-    let monthlyBudget: Double
+    var summary: WidgetSummary?
+    /// Snímek pohybu maskota.
+    var frame = 0
+    /// Maskot právě reaguje na ťuknutí.
+    var isPoked = false
+
     /// Nil, když aplikace žádná platná čísla nepřipravila.
-    let day: WidgetSummary.Day?
-
-    init(date: Date, summary: WidgetSummary?) {
-        self.date = date
-        monthlyBudget = summary?.monthlyBudget ?? 0
-        day = summary?.day(at: date)
-    }
-
-    init(date: Date, monthlyBudget: Double, day: WidgetSummary.Day?) {
-        self.date = date
-        self.monthlyBudget = monthlyBudget
-        self.day = day
-    }
+    var day: WidgetSummary.Day? { summary?.day(at: date) }
+    var monthlyBudget: Double { summary?.monthlyBudget ?? 0 }
+    var mood: MascotMood { MascotMood(day: day, monthlyBudget: monthlyBudget, date: date) }
+    var line: String { isPoked ? "Hihi, to lechtá!" : mood.line(at: date) }
 
     /// Ukázka pro galerii widgetů.
-    static let sample = SummaryEntry(
-        date: .now, monthlyBudget: 20_000,
-        day: .init(start: .now, spent: 254, limit: 620, monthSpent: 12_400)
-    )
+    static let sample = preview(spent: 254, limit: 620, monthSpent: 12_400)
+
+    static func preview(spent: Double, limit: Double?, monthSpent: Double, date: Date = .now, frame: Int = 0) -> Self {
+        let calendar = AnalyticsPeriod.calendar
+        let today = calendar.startOfDay(for: date)
+        let days = (-6...0).compactMap { offset in
+            calendar.date(byAdding: .day, value: offset, to: today).map {
+                WidgetSummary.Day(
+                    start: $0, spent: offset == 0 ? spent : offset == -2 ? 900 : 300, limit: limit, monthSpent: monthSpent
+                )
+            }
+        }
+        let summary = WidgetSummary(
+            monthlyBudget: limit == nil ? 0 : 20_000, days: days, end: today.addingTimeInterval(86_400)
+        )
+        return SummaryEntry(date: date, summary: summary, frame: frame)
+    }
 }
 
 struct SummaryProvider: TimelineProvider {
@@ -45,9 +55,34 @@ struct SummaryProvider: TimelineProvider {
     func getTimeline(in context: Context, completion: @escaping (Timeline<SummaryEntry>) -> Void) {
         let now = Date()
         let summary = WidgetSummary.load()
-        let dates = summary?.refreshDates(from: now) ?? [now]
-        // Další obnovu si vyžádá aplikace, až bude mít nová čísla.
-        completion(Timeline(entries: dates.map { SummaryEntry(date: $0, summary: summary) }, policy: .never))
+        let isPoked = PokeMascotIntent.wasJustPoked(at: now)
+        let entries = WidgetFrame.plan(from: now, summary: summary, isPoked: isPoked).enumerated().map { index, frame in
+            SummaryEntry(
+                date: frame.date, summary: summary, frame: frame.frame,
+                isPoked: isPoked && index < 3
+            )
+        }
+        // Zítra se maskot rozhýbe znovu. Nová čísla si o obnovu řeknou sama.
+        let calendar = AnalyticsPeriod.calendar
+        let tomorrow = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: now)) ?? now
+        completion(Timeline(entries: entries, policy: summary == nil ? .never : .after(tomorrow)))
+    }
+}
+
+/// Ťuknutí na maskota. Widget se po něm překreslí a maskot zareaguje, aplikace se neotevírá.
+struct PokeMascotIntent: AppIntent {
+    static let title: LocalizedStringResource = "Pošťouchnout maskota"
+    static let isDiscoverable = false
+    private static let key = "widget.poke"
+
+    func perform() async throws -> some IntentResult {
+        WidgetSummary.sharedDefaults?.set(Date(), forKey: Self.key)
+        return .result()
+    }
+
+    static func wasJustPoked(at date: Date) -> Bool {
+        guard let poke = WidgetSummary.sharedDefaults?.object(forKey: key) as? Date else { return false }
+        return (0..<5).contains(date.timeIntervalSince(poke))
     }
 }
 
@@ -62,12 +97,6 @@ private struct LimitUse {
     var remaining: Double { limit - spent }
     var isOver: Bool { spent > limit }
     var percent: String { "\(Int((share * 100).rounded()))\u{00A0}%" }
-
-    /// V pořádku, blízko limitu, přes limit.
-    func color(_ scheme: ColorScheme) -> Color {
-        if isOver { return SkrblaTheme.coral }
-        return share >= 0.8 ? SkrblaTheme.mustard : SkrblaTheme.positive(scheme)
-    }
 }
 
 /// Haléře by na malé ploše jen překážely.
@@ -80,171 +109,179 @@ struct SkrblaWidgetEntryView: View {
     @Environment(\.widgetFamily) private var family
 
     var body: some View {
-        if let day = entry.day {
-            let today = day.limit.map { LimitUse(spent: day.spent, limit: $0) }
-            let month = LimitUse(spent: day.monthSpent, limit: entry.monthlyBudget)
-            switch family {
-            case .accessoryCircular: CircularView(spent: day.spent, today: today)
-            case .accessoryRectangular: RectangularView(spent: day.spent, today: today)
-            case .accessoryInline: InlineView(spent: day.spent, today: today)
-            case .systemSmall:
-                TodayView(spent: day.spent, today: today)
-            case .systemMedium:
-                HStack(spacing: 20) {
-                    TodayView(spent: day.spent, today: today)
-                    if today != nil { MonthView(month: month) }
-                }
-            default:
-                VStack(spacing: 24) {
-                    TodayView(spent: day.spent, today: today)
-                    if today != nil { MonthView(month: month) }
-                }
-            }
-        } else {
-            MissingView()
-        }
-    }
-}
-
-/// Po odhlášení, před prvním spuštěním, nebo když se aplikace dlouho neotevřela.
-private struct MissingView: View {
-    @Environment(\.widgetFamily) private var family
-
-    var body: some View {
+        let spent = entry.day?.spent
+        let today = entry.day.flatMap { day in day.limit.map { LimitUse(spent: day.spent, limit: $0) } }
         switch family {
-        case .accessoryCircular:
-            ZStack {
-                AccessoryWidgetBackground()
-                Image(systemName: "creditcard.fill")
-            }
-            .accessibilityLabel("Otevři Skrblu")
-        case .accessoryRectangular, .accessoryInline:
-            Text("Otevři Skrblu")
-        default:
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Skrbla").font(.headline)
-                Text("Otevři aplikaci, ať má widget čerstvá čísla.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        case .accessoryCircular: CircularView(spent: spent, today: today)
+        case .accessoryRectangular: RectangularView(spent: spent, today: today)
+        case .accessoryInline: InlineView(spent: spent, today: today)
+        default: MascotCard(entry: entry, family: family)
         }
     }
 }
 
-private struct TodayView: View {
-    let spent: Double
-    let today: LimitUse?
+/// Widget na ploše: nahoře čísla, dole maskot v náladě podle nich.
+struct MascotCard: View {
+    let entry: SummaryEntry
+    let family: WidgetFamily
 
     var body: some View {
-        if let today {
-            FigureView(
-                title: today.isOver ? "Dnes přes limit" : "Dnes zbývá",
-                amount: abs(today.remaining), gauge: today,
-                caption: "\(money(spent)) z \(money(today.limit))"
-            )
-        } else {
+        GeometryReader { proxy in
+            let spot = MascotLayout.center(in: proxy.size)
+            ZStack(alignment: .topLeading) {
+                Button(intent: PokeMascotIntent()) {
+                    MascotCharacter(mood: entry.mood, frame: entry.frame, size: spot.size)
+                        // Po ťuknutí nadskočí.
+                        .offset(y: entry.isPoked && !entry.frame.isMultiple(of: 2) ? -spot.size * 0.08 : 0)
+                        .contentShape(Circle())
+                }
+                .buttonStyle(MascotButtonStyle())
+                .accessibilityLabel("Pošťouchnout maskota")
+                .animation(.mascot, value: entry.frame)
+                // Jiná nálada je jiná postavička, stará odjede dolů a nová vyskočí.
+                .id(entry.mood)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+                .position(x: spot.x, y: spot.y)
+
+                texts
+                    .foregroundStyle(.white)
+                    .padding(16)
+                    .frame(width: proxy.size.width, height: proxy.size.height, alignment: .topLeading)
+                    .allowsHitTesting(false)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var texts: some View {
+        switch family {
+        case .systemSmall:
+            headline(numberSize: 27)
+        case .systemMedium:
             VStack(alignment: .leading, spacing: 0) {
-                HeadlineView(title: "Dnes utraceno", amount: spent, color: nil)
-                Spacer(minLength: 8)
-                Text("Pro denní limit si nastav rozpočet")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                headline(numberSize: 32)
+                quip.padding(.top, 2)
+                Spacer(minLength: 6)
+                if entry.day?.limit != nil { WeekRow(entry: entry, dot: 18) }
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .frame(width: 166, alignment: .leading)
+        default:
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(alignment: .top) {
+                    headline(numberSize: 38)
+                    Spacer(minLength: 12)
+                    if let day = entry.day, day.limit != nil {
+                        let month = LimitUse(spent: day.monthSpent, limit: entry.monthlyBudget)
+                        figure(month.isOver ? "Rozpočet přečerpán" : "Z rozpočtu zbývá", abs(month.remaining), size: 20)
+                    }
+                }
+                quip.padding(.top, 2)
+                if entry.day?.limit != nil {
+                    WeekRow(entry: entry, dot: 26).padding(.top, 14)
+                }
+            }
         }
     }
-}
 
-private struct MonthView: View {
-    let month: LimitUse
-
-    var body: some View {
-        FigureView(
-            title: month.isOver ? "Rozpočet přečerpán" : "Z rozpočtu zbývá",
-            amount: abs(month.remaining), gauge: month,
-            caption: "\(money(month.spent)) z \(money(month.limit))"
-        )
+    private var quip: some View {
+        Text(entry.line)
+            .font(.system(size: 14, weight: .semibold, design: .rounded))
+            .opacity(0.9)
+            .lineLimit(1)
+            .minimumScaleFactor(0.8)
+            .contentTransition(.opacity)
     }
-}
 
-private struct FigureView: View {
-    let title: String
-    let amount: Double
-    let gauge: LimitUse
-    let caption: String
-    @Environment(\.colorScheme) private var colorScheme
-
-    var body: some View {
-        let color = gauge.color(colorScheme)
-        VStack(alignment: .leading, spacing: 0) {
-            HeadlineView(title: title, amount: amount, color: gauge.isOver ? color : nil)
-            Spacer(minLength: 8)
-            BarView(share: gauge.share, color: color)
-            Text(caption)
-                .font(.caption)
-                .monospacedDigit()
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
+    @ViewBuilder
+    private func headline(numberSize: CGFloat) -> some View {
+        if let day = entry.day {
+            if let limit = day.limit {
+                let today = LimitUse(spent: day.spent, limit: limit)
+                figure(today.isOver ? "Dnes přes limit" : "Dnes zbývá", abs(today.remaining), size: numberSize)
+            } else {
+                figure("Dnes utraceno", day.spent, size: numberSize)
+            }
+        } else {
+            Text("Otevři Skrblu")
+                .font(.system(size: numberSize * 0.7, weight: .heavy, design: .rounded))
                 .minimumScaleFactor(0.7)
-                .padding(.top, 8)
-                .privacySensitive()
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .accessibilityElement(children: .combine)
     }
-}
 
-private struct HeadlineView: View {
-    let title: String
-    let amount: Double
-    /// Nil = běžná barva textu.
-    let color: Color?
-    @Environment(\.colorScheme) private var colorScheme
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
+    private func figure(_ title: String, _ amount: Double, size: CGFloat) -> some View {
+        VStack(alignment: .leading, spacing: -1) {
             Text(title)
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-                .minimumScaleFactor(0.8)
+                .font(.system(size: 13, weight: .semibold, design: .rounded))
+                .opacity(0.9)
             Text(money(amount))
-                .font(.system(.title, design: .rounded, weight: .semibold))
+                .font(.system(size: size, weight: .heavy, design: .rounded))
                 .monospacedDigit()
-                .foregroundStyle(color ?? SkrblaTheme.text(colorScheme))
+                .contentTransition(.numericText(value: amount))
                 .minimumScaleFactor(0.5)
                 .privacySensitive()
         }
         .lineLimit(1)
+        .accessibilityElement(children: .combine)
     }
 }
 
-private struct BarView: View {
-    let share: Double
-    let color: Color
+/// Výchozí styl maskota po ťuknutí zprůhlední, dokud se widget nepřekreslí.
+private struct MascotButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View { configuration.label }
+}
+
+/// Které dny tohoto týdne se vešly do limitu.
+private struct WeekRow: View {
+    let entry: SummaryEntry
+    let dot: CGFloat
+
+    private static let names = ["Po", "Út", "St", "Čt", "Pá", "So", "Ne"]
 
     var body: some View {
-        GeometryReader { proxy in
-            ZStack(alignment: .leading) {
-                Capsule().fill(color.opacity(0.22))
-                if share > 0 {
-                    // Nejmenší útrata je aspoň kolečko, jinak by se tvar zdeformoval.
-                    Capsule()
-                        .fill(color)
-                        .frame(width: max(proxy.size.width * min(share, 1), proxy.size.height))
-                        .widgetAccentable()
+        let week = entry.summary?.week(at: entry.date) ?? []
+        HStack(spacing: 0) {
+            ForEach(Array(zip(Self.names, week).enumerated()), id: \.offset) { index, item in
+                VStack(spacing: 3) {
+                    Text(item.0)
+                        .font(.system(size: dot > 20 ? 12 : 10, weight: .bold, design: .rounded))
+                        .opacity(isToday(item.1) ? 1 : 0.75)
+                    mark(item.1)
+                        .frame(width: dot, height: dot)
                 }
+                .frame(maxWidth: .infinity)
             }
         }
-        .frame(height: 10)
-        .accessibilityHidden(true)
+        .accessibilityElement()
+        .accessibilityLabel("Tento týden v limitu \(week.filter { isPast($0) && $0?.isOver == false }.count) dní")
+    }
+
+    private func isToday(_ day: WidgetSummary.Day?) -> Bool { day != nil && day == entry.day }
+    private func isPast(_ day: WidgetSummary.Day?) -> Bool { day.map { $0.start <= entry.date } ?? false }
+
+    @ViewBuilder
+    private func mark(_ day: WidgetSummary.Day?) -> some View {
+        if let day, isPast(day) {
+            Circle()
+                .fill(.white.opacity(day.isOver ? 0.25 : 1))
+                .overlay {
+                    Image(systemName: day.isOver ? "xmark" : "checkmark")
+                        .font(.system(size: dot * 0.48, weight: .black))
+                        .foregroundStyle(day.isOver ? .white : entry.mood.skyColors[0])
+                        .contentTransition(.symbolEffect(.replace))
+                }
+                .overlay {
+                    if isToday(day) { Circle().strokeBorder(.white, lineWidth: 1.5).padding(-3) }
+                }
+        } else {
+            Circle().fill(.white.opacity(0.2))
+        }
     }
 }
 
 // MARK: - Zamčená obrazovka
 
 private struct CircularView: View {
-    let spent: Double
+    let spent: Double?
     let today: LimitUse?
 
     var body: some View {
@@ -257,7 +294,7 @@ private struct CircularView: View {
             .gaugeStyle(.accessoryCircularCapacity)
             .accessibilityLabel("Vyčerpáno z denního limitu")
             .accessibilityValue(today.percent)
-        } else {
+        } else if let spent {
             ZStack {
                 AccessoryWidgetBackground()
                 VStack(spacing: 0) {
@@ -270,12 +307,18 @@ private struct CircularView: View {
                 .lineLimit(1)
                 .padding(6)
             }
+        } else {
+            ZStack {
+                AccessoryWidgetBackground()
+                Image(systemName: "creditcard.fill")
+            }
+            .accessibilityLabel("Otevři Skrblu")
         }
     }
 }
 
 private struct RectangularView: View {
-    let spent: Double
+    let spent: Double?
     let today: LimitUse?
 
     var body: some View {
@@ -289,7 +332,7 @@ private struct RectangularView: View {
                     .widgetAccentable()
                 Gauge(value: min(today.share, 1)) { EmptyView() }
                     .gaugeStyle(.accessoryLinearCapacity)
-            } else {
+            } else if let spent {
                 Text("Dnes utraceno")
                     .font(.caption)
                 Text(money(spent))
@@ -299,6 +342,8 @@ private struct RectangularView: View {
                 Text("Nastav si rozpočet")
                     .font(.caption)
                     .foregroundStyle(.secondary)
+            } else {
+                Text("Otevři Skrblu")
             }
         }
         .lineLimit(1)
@@ -307,15 +352,17 @@ private struct RectangularView: View {
 }
 
 private struct InlineView: View {
-    let spent: Double
+    let spent: Double?
     let today: LimitUse?
 
     var body: some View {
         Group {
             if let today {
                 Text(today.isOver ? "\(money(-today.remaining)) přes limit" : "Dnes zbývá \(money(today.remaining))")
-            } else {
+            } else if let spent {
                 Text("Dnes utraceno \(money(spent))")
+            } else {
+                Text("Otevři Skrblu")
             }
         }
         .privacySensitive()
@@ -324,32 +371,19 @@ private struct InlineView: View {
 
 // MARK: - Widget
 
-private struct WidgetBackground: View {
-    @Environment(\.colorScheme) private var colorScheme
-
-    var body: some View { SkrblaTheme.surface(colorScheme) }
-}
-
 struct SkrblaWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: WidgetSummary.widgetKind, provider: SummaryProvider()) { entry in
             SkrblaWidgetEntryView(entry: entry)
-                .containerBackground(for: .widget) { WidgetBackground() }
+                .containerBackground(for: .widget) { MascotScene(mood: entry.mood, frame: entry.frame) }
         }
         .configurationDisplayName("Denní limit")
-        .description("Kolik dnes ještě můžeš utratit a jak je na tom měsíční rozpočet.")
+        .description("Maskot hlídá, kolik dnes ještě můžeš utratit.")
         .supportedFamilies([
             .systemSmall, .systemMedium, .systemLarge, .accessoryCircular, .accessoryRectangular, .accessoryInline
         ])
-    }
-}
-
-private extension SummaryEntry {
-    static func preview(spent: Double, limit: Double?, monthSpent: Double) -> SummaryEntry {
-        SummaryEntry(
-            date: .now, monthlyBudget: limit == nil ? 0 : 20_000,
-            day: .init(start: .now, spent: spent, limit: limit, monthSpent: monthSpent)
-        )
+        // Maskot sahá až k okraji.
+        .contentMarginsDisabled()
     }
 }
 
@@ -357,8 +391,9 @@ private extension SummaryEntry {
     SkrblaWidget()
 } timeline: {
     SummaryEntry.sample
-    SummaryEntry.preview(spent: 560, limit: 620, monthSpent: 17_000)
-    SummaryEntry.preview(spent: 754, limit: 620, monthSpent: 20_900)
+    SummaryEntry.preview(spent: 254, limit: 620, monthSpent: 12_400, frame: 1)
+    SummaryEntry.preview(spent: 560, limit: 620, monthSpent: 17_000, frame: 1)
+    SummaryEntry.preview(spent: 754, limit: 620, monthSpent: 18_900)
     SummaryEntry.preview(spent: 254, limit: nil, monthSpent: 12_400)
     SummaryEntry(date: .now, summary: nil)
 }

@@ -17,17 +17,23 @@ extension WidgetSummary {
     init(expenses: [Expense], monthlyBudget: Double, now: Date = Date()) {
         let calendar = AnalyticsPeriod.calendar
         let today = calendar.startOfDay(for: now)
-        // Starší záznamy dnešek ani další dny neovlivní.
-        let monthStart = AnalyticsPeriod.containing(now, span: .month).start
+        let monday = AnalyticsPeriod.containing(now, span: .week).start
+        // Starší záznamy tenhle týden ani další dny neovlivní.
+        let monthStart = AnalyticsPeriod.containing(monday, span: .month).start
         let current = expenses.filter { $0.date >= monthStart }
+        // Před prvním záznamem není co hodnotit.
+        let first = min(expenses.map(\.date).min().map(calendar.startOfDay) ?? today, today)
 
-        let starts = (0...Self.dayCount).compactMap { calendar.date(byAdding: .day, value: $0, to: today) }
+        let past = calendar.dateComponents([.day], from: max(monday, first), to: today).day ?? 0
+        let starts = (-past...Self.dayCount).compactMap { calendar.date(byAdding: .day, value: $0, to: today) }
         self.init(
             monthlyBudget: monthlyBudget,
-            days: starts.dropLast().map { start in
+            days: zip(starts, starts.dropFirst()).map { start, end in
+                // Limit minulého dne vychází jen z toho, co se do té doby utratilo.
+                let known = start < today ? current.filter { $0.date < end } : current
                 let finance = DashboardFinance(
-                    expenses: current, activeSubscriptions: [], monthlyBudget: monthlyBudget,
-                    monthSpent: FinanceStore.monthSpent(current, at: start), now: start
+                    expenses: known, activeSubscriptions: [], monthlyBudget: monthlyBudget,
+                    monthSpent: FinanceStore.monthSpent(known, at: start), now: start
                 )
                 return Day(
                     start: start, spent: finance.todaySpent,
