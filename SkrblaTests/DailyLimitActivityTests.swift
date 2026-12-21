@@ -68,13 +68,14 @@ struct DailyLimitActivityTests {
         #expect(state.limit == 0)
         #expect(state.share == 1)
         #expect(state.emptied.share == 0)
-        #expect(state.mood(isStale: false) == .broke)
+        #expect(state.mood(isStale: false) == .over)
         #expect(state.emptied.mood(isStale: false) == .fresh)
     }
 
     @Test func mascotReactsThenRests() throws {
         let state = try #require(state([Expense(title: "Boty", amount: 1_500, date: Self.date(30, 8))]))
         #expect(state.isBroke)
+        #expect(state.mood(isStale: false) == .over)
         #expect(state.mood(isStale: true) == .asleep)
         // Po scénce musí stav odpovídat datům, jinak by se scénka přehrála znovu.
         #expect(State.reaction.last == state.pose)

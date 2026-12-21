@@ -111,6 +111,8 @@ struct WidgetSummaryTests {
         var day = WidgetSummary.Day(start: date, spent: 10, limit: nil, monthSpent: 10)
         #expect(MascotMood(day: day, monthlyBudget: 0, date: date) == .noBudget)
         day.limit = 0
+        #expect(MascotMood(day: day, monthlyBudget: 10, date: date) == .over)
+        day.spent = 0
         #expect(MascotMood(day: day, monthlyBudget: 10, date: date) == .broke)
         #expect(MascotMood(day: nil, monthlyBudget: 10, date: date) == .away)
     }

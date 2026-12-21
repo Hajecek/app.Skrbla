@@ -16,7 +16,7 @@ enum MascotMood: String, CaseIterable {
     /// Limit skoro došel.
     case nervous
     case over
-    /// Došel celý měsíční rozpočet.
+    /// Došel celý měsíční rozpočet, ale dnes se limit nepřekročil.
     case broke
     case asleep
     case noBudget
@@ -34,8 +34,9 @@ enum MascotMood: String, CaseIterable {
 
     /// Nálada bez ohledu na hodinu. Živá aktivita reaguje na právě zapsaný výdaj, i v noci tedy vzhůru.
     static func awake(spent: Double, limit: Double, isBroke: Bool) -> MascotMood {
-        if isBroke { return .broke }
+        // Dnešní překročení je naléhavější než prázdný měsíc.
         if spent > limit { return .over }
+        if isBroke { return .broke }
         if spent == 0 { return .fresh }
         let share = limit > 0 ? spent / limit : 1
         return share >= 0.8 ? .nervous : share >= 0.5 ? .careful : .chill
