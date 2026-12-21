@@ -28,16 +28,17 @@ struct DailyLimitLiveActivity: Widget {
                         .padding(.top, -LimitCard.cameraHeight)
                 }
             } compactLeading: {
-                LimitRing(state: state, isStale: context.isStale)
+                IslandWidthReader { isLimited in
+                    // Celé zmenšené, vedle částky by se jinak prstenec uřízl.
+                    let side: CGFloat = isLimited ? 22 : LimitRing.side
+                    LimitRing(state: state, isStale: context.isStale)
+                        .scaleEffect(side / LimitRing.side)
+                        .frame(width: side, height: side)
+                }
             } compactTrailing: {
-                Text(state.compactText)
-                    .font(.system(size: 15, weight: .semibold, design: .rounded))
-                    .monospacedDigit()
-                    .foregroundStyle(state.tint)
-                    .contentTransition(.numericText(value: state.remaining))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.7)
-                    .accessibilityLabel(state.spokenText)
+                IslandWidthReader { isLimited in
+                    CompactAmount(state: state, isLimited: isLimited)
+                }
             } minimal: {
                 LimitRing(state: state, isStale: context.isStale)
                     .accessibilityLabel(state.spokenText)
@@ -72,6 +73,19 @@ private extension DailyLimitAttributes.ContentState {
 
     var compactText: String {
         hidesAmounts ? percentText : (isOver ? "−" : "") + Self.money(abs(remaining))
+    }
+
+    /// Bez měny a tisíce zkráceně, pro ostrov sdílený s jinou aplikací.
+    var shortText: String {
+        if hidesAmounts { return percentText }
+        let value = abs(remaining).rounded()
+        let sign = isOver ? "−" : ""
+        guard value >= 1_000 else { return sign + String(Int(value)) }
+        let thousands = value / 1_000
+        let digits = thousands < 9.95 ? 1 : 0
+        return sign + thousands.formatted(
+            .number.precision(.fractionLength(0...digits)).locale(Locale(identifier: "cs_CZ"))
+        ) + "k"
     }
 
     func label(isStale: Bool) -> String {
@@ -277,10 +291,62 @@ private struct LastExpenseRow: View {
 
 // MARK: - Kroužek
 
+/// Předá obsahu, jestli se o ostrov dělí jiná aplikace. Starší iOS to neprozradí.
+private struct IslandWidthReader<Content: View>: View {
+    @ViewBuilder let content: (Bool) -> Content
+
+    var body: some View {
+        if #available(iOS 27.0, *) {
+            Reader(content: content)
+        } else {
+            content(false)
+        }
+    }
+
+    @available(iOS 27.0, *)
+    private struct Reader: View {
+        let content: (Bool) -> Content
+        @Environment(\.isDynamicIslandLimitedInWidth) private var isLimited
+
+        var body: some View { content(isLimited) }
+    }
+}
+
+/// Částka v malém ostrovu. Když se o ostrov dělí jiná aplikace, zbývá na ni jen pár bodů vedle kolečka.
+private struct CompactAmount: View {
+    let state: LimitState
+    let isLimited: Bool
+
+    var body: some View {
+        // Radši kratší nebo žádná částka než uříznutá.
+        ViewThatFits(in: .horizontal) {
+            if !isLimited { amount(state.compactText, size: 15) }
+            amount(state.shortText, size: 15)
+            amount(state.shortText, size: 12)
+            // Přes limit je částka červená, znaménko se dá oželet.
+            amount(state.shortText.replacingOccurrences(of: "−", with: ""), size: 12)
+            Color.clear.frame(width: 0, height: 0)
+        }
+        .accessibilityElement()
+        .accessibilityLabel(state.spokenText)
+    }
+
+    private func amount(_ text: String, size: CGFloat) -> some View {
+        Text(text)
+            .font(.system(size: size, weight: .semibold, design: .rounded))
+            .monospacedDigit()
+            .foregroundStyle(state.tint)
+            .contentTransition(.numericText(value: state.remaining))
+            .lineLimit(1)
+            .fixedSize()
+    }
+}
+
 /// Maskot v barvách své nálady, prstenec kolem ukazuje vyčerpanou část limitu.
 private struct LimitRing: View {
     let state: LimitState
     let isStale: Bool
+    static let side: CGFloat = 27
 
     var body: some View {
         let mood = state.mood(isStale: isStale)
@@ -301,7 +367,7 @@ private struct LimitRing: View {
                 .rotationEffect(.degrees(-90))
         }
         .padding(1)
-        .frame(width: 27, height: 27)
+        .frame(width: Self.side, height: Self.side)
         .animation(.limit, value: state)
         .accessibilityHidden(true)
     }
