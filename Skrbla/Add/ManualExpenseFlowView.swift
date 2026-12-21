@@ -7,6 +7,8 @@ import SwiftUI
 
 struct ManualExpenseFlowView: View {
     let kind: ExpenseKind
+    /// Tmavý režim platí pro celé okno aplikace, zapnout se smí, až když pod přidáním není nic vidět.
+    let isSettled: Bool
     @Binding var isPresented: Bool
     @EnvironmentObject private var financeStore: FinanceStore
 
@@ -36,7 +38,8 @@ struct ManualExpenseFlowView: View {
                     },
                     onClose: { isPresented = false }
                 )
-                .preferredColorScheme(.dark)
+                .environment(\.colorScheme, .dark)
+                .preferredColorScheme(isSettled ? .dark : nil)
 
             case .details:
                 NavigationStack {

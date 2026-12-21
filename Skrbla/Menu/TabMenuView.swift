@@ -58,6 +58,15 @@ struct TabMenuView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var selectedTab: AppTab = .home
     @State private var addingKind: ExpenseKind?
+    /// 0 = přidání je schované v plusku, 1 = zakrývá celý displej.
+    @State private var addProgress: CGFloat = 0
+    @State private var isAddClosing = false
+    @State private var addClosedAt = Date.distantPast
+    /// Každé otevření začíná s prázdným formulářem, i když předchozí okno ještě dojíždí.
+    @State private var addSession = UUID()
+    /// Přidání už zakrývá celý displej.
+    @State private var isAddSettled = false
+    @State private var plusOrigin = PlusOrigin()
     @State private var openedExpense: Expense?
     @State private var overlay: HomeOverlay?
     /// Drží se i během zavírání, kdy už je `overlay` prázdný.
@@ -80,7 +89,7 @@ struct TabMenuView: View {
 
     private func withActions(_ content: some View) -> some View {
         content
-            .environment(\.openAddSheet, { addingKind = $0 })
+            .environment(\.openAddSheet, openAdd)
             .environment(\.selectAppTab, { selectedTab = $0 })
             .environment(\.openExpense, { openedExpense = $0 })
             .environment(\.deleteExpense, deleteExpense)
@@ -121,12 +130,42 @@ struct TabMenuView: View {
             }
 
             // Záměrně ne fullScreenCover: ten by překryl zámek aplikace i PrivacyScreen.
-            if let addingKind {
-                ManualExpenseFlowView(kind: addingKind, isPresented: isAdding)
-                    .accessibilityAddTraits(.isModal)
-                    .transition((reduceMotion ? AnyTransition.opacity : .plusReveal).inertOnExit())
-                    .zIndex(2)
+            Color.black
+                .opacity(0.35 * addProgress)
+                .ignoresSafeArea()
+                .allowsHitTesting(false)
+                .zIndex(1.5)
+
+            // Obal je pořád přes celý displej a bezpečnou oblast obsahu vrací ručně:
+            // zmenšené okno by o ni jinak přišlo a s ní i o pozadí u horního a dolního okraje.
+            ZStack {
+                if let addingKind {
+                    ManualExpenseFlowView(kind: addingKind, isSettled: isAddSettled, isPresented: isAdding)
+                        .safeAreaPadding(plusOrigin.safeArea)
+                        // Na šířku je obsah vyšší než displej, okno se ale musí držet displeje.
+                        .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
+                        .accessibilityAddTraits(.isModal)
+                        .modifier(PlusReveal(progress: addProgress, origin: plusOrigin, onlyFades: reduceMotion))
+                        .allowsHitTesting(!isAddClosing)
+                        .transition(.identity)
+                        .id(addSession)
+                }
             }
+            .ignoresSafeArea(.container)
+            // Po otočení je plus jinde a okraje jsou jiné.
+            .onChange(of: screen) {
+                if addingKind != nil { plusOrigin = .current(icon: Self.addIcon) }
+            }
+            .task(id: addSession) {
+                guard addingKind != nil else { return }
+                // Obrazovka se nejdřív postaví schovaná v plusku, jinak by se začátek pohybu zasekl.
+                await PlusReveal.waitForSteadyFrames()
+                guard !Task.isCancelled, !isAddClosing else { return }
+                withAnimation(.plusOpen) { addProgress = 1 }
+                try? await Task.sleep(for: .seconds(Animation.plusOpenDuration))
+                if !Task.isCancelled, !isAddClosing { isAddSettled = true }
+            }
+            .zIndex(2)
         }
     }
 
@@ -154,8 +193,7 @@ struct TabMenuView: View {
                     )
                 } action: { screen = $0 }
         }
-        .animation(.smooth(duration: addingKind == nil ? 0.42 : 0.55), value: addingKind)
-        .sensoryFeedback(.impact(weight: .light), trigger: addingKind) { _, new in new != nil }
+        .sensoryFeedback(.impact(weight: .light), trigger: addSession)
         // Vstup do SAI je cítit v ruce, ať se otevře stažením nebo z nabídky.
         .sensoryFeedback(.impact(weight: .heavy, intensity: 0.9), trigger: overlay) { _, new in new == .assistant }
     }
@@ -229,8 +267,35 @@ struct TabMenuView: View {
     private var isAdding: Binding<Bool> {
         Binding(
             get: { addingKind != nil },
-            set: { if !$0 { addingKind = nil } }
+            set: { if !$0 { closeAdd() } }
         )
+    }
+
+    private func openAdd(_ kind: ExpenseKind) {
+        // Dokud je zavírané okno ještě velké, přeskočilo by zpátky do pluska.
+        guard addingKind == nil || (isAddClosing && Date().timeIntervalSince(addClosedAt) > 0.35) else { return }
+        plusOrigin = PlusOrigin.current(icon: Self.addIcon)
+        isAddClosing = false
+        addingKind = kind
+        addSession = UUID()
+    }
+
+    private func closeAdd() {
+        guard addingKind != nil, !isAddClosing else { return }
+        // Klávesnice odjíždí zároveň s oknem, ne až po něm.
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+        isAddSettled = false
+        isAddClosing = true
+        addClosedAt = Date()
+        let session = addSession
+        withAnimation(.plusClose, completionCriteria: .removed) {
+            addProgress = 0
+        } completion: {
+            // Mezitím mohlo začít nové přidání.
+            guard isAddClosing, session == addSession else { return }
+            addingKind = nil
+            isAddClosing = false
+        }
     }
 
     /// Plus je položka lišty, ale nikam nepřepíná: rovnou otevře přidání.
@@ -239,7 +304,7 @@ struct TabMenuView: View {
             get: { selectedTab },
             set: { tab in
                 if tab == .add {
-                    addingKind = .expense
+                    openAdd(.expense)
                 } else {
                     selectedTab = tab
                 }
@@ -280,13 +345,13 @@ struct TabMenuView: View {
 
     /// Plus vykreslené jako obrázek: symbol by si systémová lišta přebarvila.
     private static let addIcon: UIImage = {
-        let size = CGSize(width: 58, height: 42)
+        let size = PlusButton.size
         let bounds = CGRect(origin: .zero, size: size)
 
         return UIGraphicsImageRenderer(size: size).image { context in
             let cg = context.cgContext
             UIBezierPath(roundedRect: bounds, cornerRadius: size.height / 2).addClip()
-            let colors = [UIColor(red: 0.90, green: 1.0, blue: 0.42, alpha: 1), UIColor(SkrblaTheme.lime)]
+            let colors = PlusButton.gradient.map { UIColor($0) }
             if let gradient = CGGradient(
                 colorsSpace: CGColorSpaceCreateDeviceRGB(),
                 colors: colors.map(\.cgColor) as CFArray,
@@ -297,13 +362,13 @@ struct TabMenuView: View {
                 )
             }
 
-            let arm: CGFloat = 8.5
+            let arm = PlusButton.arm
             let plus = UIBezierPath()
             plus.move(to: CGPoint(x: bounds.midX - arm, y: bounds.midY))
             plus.addLine(to: CGPoint(x: bounds.midX + arm, y: bounds.midY))
             plus.move(to: CGPoint(x: bounds.midX, y: bounds.midY - arm))
             plus.addLine(to: CGPoint(x: bounds.midX, y: bounds.midY + arm))
-            plus.lineWidth = 2.8
+            plus.lineWidth = PlusButton.lineWidth
             plus.lineCapStyle = .round
             UIColor(SkrblaTheme.ink).setStroke()
             plus.stroke()
