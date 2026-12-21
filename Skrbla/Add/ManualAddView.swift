@@ -125,6 +125,12 @@ struct ManualAddView: View {
         return 1.0
     }
 
+    /// Velikost podle výše částky, ale nikdy širší než displej, ani s čárkou a haléři.
+    private var fittedScale: CGFloat {
+        guard amountIntrinsicSize.width > 0, amountContainerWidth > 0 else { return magnitudeScale }
+        return min(magnitudeScale, amountContainerWidth / amountIntrinsicSize.width)
+    }
+
     var body: some View {
         ZStack(alignment: .topTrailing) {
             ZStack(alignment: .top) {
@@ -165,6 +171,7 @@ struct ManualAddView: View {
                         }
                     }
                 }
+                .fixedSize()
                 .overlay(
                     HStack(spacing: 12) {
                         Text(currencySymbol)
@@ -179,13 +186,18 @@ struct ManualAddView: View {
                             }
                         }
                     }
+                    .fixedSize()
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
-                    .measureSize { amountIntrinsicSize = $0 }
+                    .onGeometryChange(for: CGSize.self) { $0.size } action: { amountIntrinsicSize = $0 }
                 )
-                .scaleEffect(amountScale * magnitudeScale)
+                .scaleEffect(amountScale * fittedScale)
                 .animation(.spring(response: 0.18, dampingFraction: 0.65), value: amountScale)
-                .animation(.spring(response: 0.22, dampingFraction: 0.85), value: magnitudeScale)
+                .animation(.spring(response: 0.22, dampingFraction: 0.85), value: fittedScale)
+                // Nezmenšený text je širší než displej, rozložení obrazovky ale roztáhnout nesmí.
+                .frame(minWidth: 0, maxWidth: .infinity)
+                .padding(.horizontal, 24)
+                .onGeometryChange(for: CGFloat.self) { $0.size.width - 48 } action: { amountContainerWidth = $0 }
                 .padding(.bottom, 48)
 
                 // Keypad
@@ -215,7 +227,6 @@ struct ManualAddView: View {
                 .padding(.bottom, 24)
             }
         }
-        .onAppear { amountContainerWidth = UIScreen.main.bounds.width - 48 }
     }
 
     private var keypad: some View {
@@ -414,25 +425,5 @@ private extension ManualAddView {
         let text = formatter.string(from: number) ?? "\(number) Kč"
         // Multiple logging backends for reliability on device and simulator
         print("Částka:", text)
-    }
-}
-
-// MARK: - Size reader
-private struct SizePreferenceKey: PreferenceKey {
-    static var defaultValue: CGSize = .zero
-    static func reduce(value: inout CGSize, nextValue: () -> CGSize) {
-        value = nextValue()
-    }
-}
-
-private extension View {
-    func measureSize(onChange: @escaping (CGSize) -> Void) -> some View {
-        background(
-            GeometryReader { proxy in
-                Color.clear
-                    .preference(key: SizePreferenceKey.self, value: proxy.size)
-            }
-        )
-        .onPreferenceChange(SizePreferenceKey.self, perform: onChange)
     }
 }
