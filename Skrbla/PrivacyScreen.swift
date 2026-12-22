@@ -17,10 +17,10 @@ struct PrivacyScreen: View {
         VStack(spacing: 20) {
             AgentMascot()
             VStack(spacing: 8) {
-                Text("Tady nic není")
+                Text("Jen přes mou srst!")
                     .font(.system(size: 28, weight: .black).width(.expanded))
                     .foregroundStyle(SkrblaTheme.text(scheme))
-                Text("Peníze hlídám. Nikdo je neuvidí.")
+                Text("Na tyhle peníze nikdo nesáhne.")
                     .font(.system(.subheadline, weight: .medium).width(.expanded))
                     .foregroundStyle(SkrblaTheme.text(scheme).opacity(0.7))
             }
@@ -29,33 +29,129 @@ struct PrivacyScreen: View {
         }
         .padding(.horizontal, 24)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background { thieves }
         .background(SkrblaTheme.background(scheme))
         .ignoresSafeArea()
         .accessibilityHidden(true)
     }
+
+    /// Zlodějíčci vykukují z rohů a pokukují po agentovi.
+    private var thieves: some View {
+        ZStack {
+            ThiefMascot(size: 190, hue: .degrees(120), look: CGSize(width: 16, height: -14))
+                .rotationEffect(.degrees(24))
+                .offset(x: -44, y: 34)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+            ThiefMascot(size: 160, hue: .degrees(-115), look: CGSize(width: -16, height: 14))
+                .rotationEffect(.degrees(-38))
+                .offset(x: 58, y: 120)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+            ThiefMascot(size: 130, hue: .degrees(60), look: CGSize(width: -12, height: -16))
+                .rotationEffect(.degrees(-20))
+                .offset(x: 22, y: 46)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+        }
+    }
 }
 
-/// Plyšový maskot jako agent z ochranky. Tělo je obrázek z Bot/ikona/maskot.png
-/// bez obličeje, míry obličeje jsou v bodech plátna 1024 × 1024.
-private struct AgentMascot: View {
-    private static let canvas: CGFloat = 1024
-    private static let size: CGFloat = 230
-    private static let ink = Color(hex: 0x1E1931)
+/// Plyšové tělo z Bot/ikona/maskot.png bez obličeje. Obličej se kreslí v bodech
+/// plátna 1024 × 1024, počátek má mezi očima.
+private struct PlushMascot<Face: View>: View {
+    let size: CGFloat
+    var hue = Angle.zero
+    @ViewBuilder let face: Face
+
+    private let canvas: CGFloat = 1024
 
     var body: some View {
         Image("MascotBlank")
             .resizable()
-            .frame(width: Self.size, height: Self.size)
+            .hueRotation(hue)
+            .frame(width: size, height: size)
             .overlay {
-                face
-                    .frame(width: Self.canvas, height: Self.canvas)
-                    .scaleEffect(Self.size / Self.canvas)
-                    .frame(width: Self.size, height: Self.size)
+                ZStack { face }
+                    // Obličej na původním obrázku je mírně nakloněný a mimo střed.
+                    .rotationEffect(.degrees(-5.6))
+                    .offset(x: -17, y: -35)
+                    .frame(width: canvas, height: canvas)
+                    .scaleEffect(size / canvas)
+                    .frame(width: size, height: size)
             }
     }
+}
 
-    private var face: some View {
+/// Zlodějíček s maskou přes oči a pruhovaným kulichem.
+private struct ThiefMascot: View {
+    let size: CGFloat
+    let hue: Angle
+    /// Kam se dívá.
+    let look: CGSize
+
+    private static let ink = Color(hex: 0x1E1931)
+
+    var body: some View {
+        PlushMascot(size: size, hue: hue) {
+            beanie
+            mask
+            Smirk()
+                .stroke(Self.ink, style: StrokeStyle(lineWidth: 28, lineCap: .round))
+                .frame(width: 150, height: 40)
+                .offset(y: 180)
+        }
+    }
+
+    private var mask: some View {
         ZStack {
+            // Uzel masky na straně.
+            ForEach([-28.0, 24.0], id: \.self) { angle in
+                Capsule()
+                    .fill(Self.ink)
+                    .frame(width: 150, height: 48)
+                    .rotationEffect(.degrees(angle), anchor: .leading)
+                    .offset(x: 370, y: 0)
+            }
+            Capsule()
+                .fill(Self.ink)
+                .frame(width: 640, height: 190)
+            ForEach([-1.0, 1.0], id: \.self) { side in
+                Ellipse()
+                    .fill(.white)
+                    .frame(width: 120, height: 130)
+                    .overlay { Circle().fill(Self.ink).frame(width: 62, height: 62).offset(look) }
+                    .offset(x: 122 * side)
+            }
+        }
+    }
+
+    private var beanie: some View {
+        ZStack {
+            UnevenRoundedRectangle(topLeadingRadius: 190, topTrailingRadius: 190)
+                .fill(Color(hex: 0x2B2740))
+                .overlay {
+                    VStack(spacing: 34) {
+                        ForEach(0..<4, id: \.self) { _ in
+                            Rectangle().fill(Color(hex: 0xF1F1F6)).frame(height: 34)
+                        }
+                    }
+                }
+                .clipShape(UnevenRoundedRectangle(topLeadingRadius: 190, topTrailingRadius: 190))
+                .frame(width: 430, height: 270)
+                .offset(y: -330)
+            Capsule()
+                .fill(Color(hex: 0x443D63))
+                .frame(width: 500, height: 84)
+                .offset(y: -196)
+        }
+        .offset(x: 10)
+    }
+}
+
+/// Agent z ochranky.
+private struct AgentMascot: View {
+    private static let ink = Color(hex: 0x1E1931)
+
+    var body: some View {
+        PlushMascot(size: 230) {
             earpiece
             glasses
             Smirk()
@@ -65,9 +161,6 @@ private struct AgentMascot: View {
             badge
                 .offset(x: -170, y: 292)
         }
-        // Obličej na původním obrázku je mírně nakloněný a mimo střed.
-        .rotationEffect(.degrees(-5.6))
-        .offset(x: -17, y: -35)
     }
 
     private var glasses: some View {
@@ -145,7 +238,7 @@ private struct AgentMascot: View {
     }
 }
 
-/// Skoro rovná pusa s jedním koutkem nahoru.
+/// Úšklebek: skoro rovná pusa s jedním koutkem nahoru.
 private struct Smirk: Shape {
     func path(in rect: CGRect) -> Path {
         Path { path in
