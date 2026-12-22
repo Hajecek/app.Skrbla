@@ -51,6 +51,7 @@ final class LiveActivityManager {
     private var subscription: AnyCancellable?
     private var isSignedIn = false
     private var knownEntries: Set<UUID> = []
+    private var knownOwner: String?
     /// Změna čeká, až uživatel odejde z aplikace. Dřív aktivitu nevidí a o animaci by přišel.
     private var pending: DailyLimitAttributes.ContentState?
     /// Rozehraná scénka maskota. Novější stav ji musí zrušit, jinak by ho přepsala starým.
@@ -73,6 +74,7 @@ final class LiveActivityManager {
         self.store = store
         self.isSignedIn = isSignedIn
         knownEntries = Set(DashboardFinance(store: store).todayCounted.map(\.id))
+        knownOwner = store.owner
         let newDay = NotificationCenter.default.publisher(for: .NSCalendarDayChanged).map { _ in }
         subscription = store.objectWillChange.map { _ in }
             .merge(with: newDay)
@@ -102,8 +104,10 @@ final class LiveActivityManager {
         guard let store else { return }
         let finance = DashboardFinance(store: store)
         let entries = Set(finance.todayCounted.map(\.id))
-        let hasNewEntry = !entries.isSubset(of: knownEntries)
+        // Po výměně účtu se jen ukážou jeho starší výdaje, nic nového nepřibylo.
+        let hasNewEntry = store.owner == knownOwner && !entries.isSubset(of: knownEntries)
         knownEntries = entries
+        knownOwner = store.owner
 
         let hidesAmounts = UserDefaults.standard.bool(forKey: Self.hidesAmountsKey)
         guard isSignedIn, isEnabled,

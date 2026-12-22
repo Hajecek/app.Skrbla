@@ -270,7 +270,7 @@ final class DashboardStore: ObservableObject {
     private let key: String
     private let defaults: UserDefaults
 
-    /// `user` je e-mail: `LocalUser.id` je po každém přihlášení jiné.
+    /// `user` je `LocalUser.owner`: `LocalUser.id` je po každém přihlášení jiné.
     init(user: String, defaults: UserDefaults = .standard) {
         key = Self.key(user)
         self.defaults = defaults
@@ -305,10 +305,10 @@ final class DashboardStore: ObservableObject {
         defaults.set(data, forKey: key)
     }
 
-    /// Po změně e-mailu v profilu si uživatel rozložení odnese s sebou.
+    /// Předá rozložení jinému vlastníkovi. Kdo už svoje má, tomu zůstane.
     static func rename(from old: String, to new: String, defaults: UserDefaults = .standard) {
         guard key(old) != key(new), let data = defaults.data(forKey: key(old)) else { return }
-        defaults.set(data, forKey: key(new))
+        if defaults.data(forKey: key(new)) == nil { defaults.set(data, forKey: key(new)) }
         defaults.removeObject(forKey: key(old))
     }
 }

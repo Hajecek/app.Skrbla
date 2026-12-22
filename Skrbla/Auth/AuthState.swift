@@ -14,11 +14,16 @@ final class AuthState: ObservableObject {
     private let userKey = "Skrbla.currentUser"
     private let appleProfilesKey = "Skrbla.appleProfiles"
     private static let guestEmail = "host@skrbla.local"
+    private static let guestOwner = "guest"
+    /// Přihlášení ze starší verze, které nemá účet na serveru.
+    private static let localOwnerPrefix = "local-"
     private let appleSignIn = AppleSignIn()
     private let googleSignIn = GoogleSignIn()
 
     @Published var isBusy = false
     @Published var authError: String?
+    /// Zvýší se, když jeden účet vystřídá jiný bez odhlášení. Obrazovky pak začnou znovu.
+    @Published private(set) var accountSwitches = 0
 
     @Published private(set) var isLoggedIn: Bool {
         didSet {
@@ -36,6 +41,7 @@ final class AuthState: ObservableObject {
             } else {
                 UserDefaults.standard.removeObject(forKey: userKey)
             }
+            FinanceStore.shared.open(currentUser?.owner)
         }
     }
 
@@ -47,6 +53,17 @@ final class AuthState: ObservableObject {
         } else {
             self.currentUser = nil
         }
+        // Uživatel ze starší verze ještě vlastníka dat nemá.
+        if isLoggedIn, var user = currentUser, user.owner == nil {
+            let owner = ServerSession.shared.user?.id
+                ?? (user.email == Self.guestEmail ? Self.guestOwner : Self.localOwnerPrefix + user.email)
+            DashboardStore.rename(from: user.email, to: owner)
+            user.owner = owner
+            currentUser = user
+            // V initu se `didSet` nevolá.
+            UserDefaults.standard.set(try? JSONEncoder().encode(user), forKey: userKey)
+        }
+        FinanceStore.shared.open(isLoggedIn ? currentUser?.owner : nil)
     }
 
     func setLoggedIn(_ value: Bool, user: LocalUser? = nil) {
@@ -72,15 +89,30 @@ final class AuthState: ObservableObject {
     private func connect(_ request: () async throws -> ServerUser) async -> String? {
         do {
             let account = try await request()
-            if !isLoggedIn {
-                setLoggedIn(true, user: LocalUser(name: account.displayName, email: account.email))
-            } else if Self.isPlaceholder(currentUser?.email) {
-                // Kdo zatím nemá skutečný e-mail, dostane jméno a e-mail účtu. Jeho data v telefonu zůstanou.
-                updateProfile(name: account.displayName, email: account.email)
-            }
+            open(account)
             return nil
         } catch {
             return error.localizedDescription
+        }
+    }
+
+    private func open(_ account: ServerUser) {
+        guard !isLoggedIn || currentUser?.owner != account.id else { return }
+        // Starší verze držela rozložení Domů podle e-mailu.
+        DashboardStore.rename(from: account.email, to: account.id)
+        if isLoggedIn, var user = currentUser, let old = user.owner, old == Self.guestOwner || old.hasPrefix(Self.localOwnerPrefix) {
+            // Host si k datům v telefonu založil účet, takže patří jemu.
+            DashboardStore.rename(from: old, to: account.id)
+            if Self.isPlaceholder(user.email) {
+                user.name = account.displayName
+                user.email = account.email
+            }
+            user.owner = account.id
+            currentUser = user
+            FinanceStore.shared.takeOver(old)
+        } else {
+            if isLoggedIn { accountSwitches += 1 }
+            setLoggedIn(true, user: LocalUser(name: account.displayName, email: account.email, owner: account.id))
         }
     }
 
@@ -90,7 +122,7 @@ final class AuthState: ObservableObject {
     }
 
     func continueAsGuest() {
-        let user = LocalUser(name: "Host", email: Self.guestEmail)
+        let user = LocalUser(name: "Host", email: Self.guestEmail, owner: Self.guestOwner)
         setLoggedIn(true, user: user)
     }
 
@@ -98,7 +130,6 @@ final class AuthState: ObservableObject {
         guard var user = currentUser else { return }
         user.name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         user.email = email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        if let old = currentUser?.email { DashboardStore.rename(from: old, to: user.email) }
         currentUser = user
     }
 

@@ -171,12 +171,15 @@ struct LocalUser: Codable, Equatable {
     var name: String
     var email: String
     var createdAt: Date
+    /// Komu patří data v telefonu: ID účtu na serveru, nebo `guest`. E-mail si uživatel může přepsat, tohle ne.
+    var owner: String?
 
-    init(id: UUID = UUID(), name: String, email: String, createdAt: Date = Date()) {
+    init(id: UUID = UUID(), name: String, email: String, createdAt: Date = Date(), owner: String? = nil) {
         self.id = id
         self.name = name
         self.email = email
         self.createdAt = createdAt
+        self.owner = owner
     }
 
     var displayName: String {

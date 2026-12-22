@@ -2,7 +2,7 @@
 //  FinanceStore.swift
 //  Skrbla
 //
-//  Lokální úložiště výdajů a předplatných (UserDefaults).
+//  Lokální úložiště výdajů a předplatných (UserDefaults), pro každý účet zvlášť.
 //  Později se napojí na databázi.
 //
 
@@ -13,36 +13,83 @@ import Combine
 final class FinanceStore: ObservableObject {
     static let shared = FinanceStore()
 
-    private let expensesKey = "Skrbla.expenses"
-    private let subscriptionsKey = "Skrbla.subscriptions"
-    private let budgetKey = "Skrbla.monthlyBudget"
+    private struct Records {
+        var expenses: [Expense] = []
+        var subscriptions: [SubscriptionItem] = []
+        var monthlyBudget = 0.0
+
+        /// Přidá, co ještě chybí. Vlastní rozpočet má přednost.
+        mutating func merge(_ other: Records) {
+            expenses += other.expenses.filter { new in !expenses.contains { $0.id == new.id } }
+            subscriptions += other.subscriptions.filter { new in !subscriptions.contains { $0.id == new.id } }
+            if monthlyBudget == 0 { monthlyBudget = other.monthlyBudget }
+        }
+    }
+
+    private static let expensesKey = "Skrbla.expenses"
+    private static let subscriptionsKey = "Skrbla.subscriptions"
+    private static let budgetKey = "Skrbla.monthlyBudget"
+    private static let keys = [expensesKey, subscriptionsKey, budgetKey]
     private let dataVersionKey = "Skrbla.dataVersion"
     /// Zvýš při změně, která má jednorázově vymazat lokální data.
     private let currentDataVersion = 1
 
+    private let defaults: UserDefaults
+    /// Čí data jsou otevřená (`LocalUser.owner`). Bez vlastníka je úložiště prázdné a nic neukládá.
+    private(set) var owner: String?
+    private var isLoading = false
+
     @Published var expenses: [Expense] = [] {
-        didSet { saveExpenses() }
+        didSet { save(expenses, Self.expensesKey) }
     }
 
     @Published var subscriptions: [SubscriptionItem] = [] {
-        didSet { saveSubscriptions() }
+        didSet { save(subscriptions, Self.subscriptionsKey) }
     }
 
-    @Published var monthlyBudget: Double {
-        didSet { UserDefaults.standard.set(monthlyBudget, forKey: budgetKey) }
+    @Published var monthlyBudget: Double = 0 {
+        didSet { save(monthlyBudget, Self.budgetKey) }
     }
 
-    private init() {
-        if UserDefaults.standard.integer(forKey: dataVersionKey) < currentDataVersion {
-            UserDefaults.standard.removeObject(forKey: expensesKey)
-            UserDefaults.standard.removeObject(forKey: subscriptionsKey)
-            UserDefaults.standard.removeObject(forKey: budgetKey)
-            UserDefaults.standard.set(currentDataVersion, forKey: dataVersionKey)
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        if defaults.integer(forKey: dataVersionKey) < currentDataVersion {
+            remove(nil)
+            defaults.set(currentDataVersion, forKey: dataVersionKey)
         }
+    }
 
-        let savedBudget = UserDefaults.standard.object(forKey: budgetKey) as? Double
-        monthlyBudget = savedBudget ?? 0
-        load()
+    // MARK: - Vlastník
+
+    /// Otevře data jednoho účtu, `nil` po odhlášení všechna zavře.
+    func open(_ owner: String?) {
+        guard owner != self.owner else { return }
+        self.owner = owner
+        show(owner.map(read) ?? Records())
+        // Starší verze měla jedna data pro všechny. Dostane je jen první účet, který se otevře.
+        if owner != nil { takeOver(nil) }
+    }
+
+    /// Otevřený účet převezme data jiného vlastníka a tomu nic nezbude.
+    func takeOver(_ old: String?) {
+        guard let owner, owner != old else { return }
+        let found = read(old)
+        if !found.expenses.isEmpty || !found.subscriptions.isEmpty || found.monthlyBudget != 0 {
+            var records = Records(expenses: expenses, subscriptions: subscriptions, monthlyBudget: monthlyBudget)
+            records.merge(found)
+            expenses = records.expenses
+            subscriptions = records.subscriptions
+            monthlyBudget = records.monthlyBudget
+        }
+        remove(old)
+    }
+
+    private func show(_ records: Records) {
+        isLoading = true
+        defer { isLoading = false }
+        expenses = records.expenses
+        subscriptions = records.subscriptions
+        monthlyBudget = records.monthlyBudget
     }
 
     // MARK: - Computed
@@ -139,24 +186,31 @@ final class FinanceStore: ObservableObject {
 
     // MARK: - Persistence
 
-    private func load() {
-        if let data = UserDefaults.standard.data(forKey: expensesKey),
-           let decoded = try? JSONDecoder().decode([Expense].self, from: data) {
-            expenses = decoded
-        }
-        if let data = UserDefaults.standard.data(forKey: subscriptionsKey),
-           let decoded = try? JSONDecoder().decode([SubscriptionItem].self, from: data) {
-            subscriptions = decoded
-        }
+    private static func key(_ name: String, _ owner: String?) -> String {
+        owner.map { "\(name).\($0)" } ?? name
     }
 
-    private func saveExpenses() {
-        guard let data = try? JSONEncoder().encode(expenses) else { return }
-        UserDefaults.standard.set(data, forKey: expensesKey)
+    private func read(_ owner: String?) -> Records {
+        func value<T: Decodable>(_ name: String, _ type: T.Type) -> T? {
+            defaults.data(forKey: Self.key(name, owner)).flatMap { try? JSONDecoder().decode(type, from: $0) }
+        }
+        return Records(
+            expenses: value(Self.expensesKey, [Expense].self) ?? [],
+            subscriptions: value(Self.subscriptionsKey, [SubscriptionItem].self) ?? [],
+            monthlyBudget: defaults.double(forKey: Self.key(Self.budgetKey, owner))
+        )
     }
 
-    private func saveSubscriptions() {
-        guard let data = try? JSONEncoder().encode(subscriptions) else { return }
-        UserDefaults.standard.set(data, forKey: subscriptionsKey)
+    private func remove(_ owner: String?) {
+        Self.keys.forEach { defaults.removeObject(forKey: Self.key($0, owner)) }
+    }
+
+    private func save(_ value: some Encodable, _ name: String) {
+        guard !isLoading, let owner else { return }
+        if let number = value as? Double {
+            defaults.set(number, forKey: Self.key(name, owner))
+        } else if let data = try? JSONEncoder().encode(value) {
+            defaults.set(data, forKey: Self.key(name, owner))
+        }
     }
 }

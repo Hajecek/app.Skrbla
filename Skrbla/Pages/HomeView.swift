@@ -337,7 +337,7 @@ struct HomeView: View {
     // MARK: - Karty a widgety
 
     private var dashboard: some View {
-        let user = authState.currentUser?.email ?? ""
+        let user = authState.currentUser?.owner ?? ""
         return HomeDashboard(
             user: user, financeStore: financeStore,
             isEditing: $isEditingDashboard, isShowingCatalog: $isShowingWidgetCatalog,

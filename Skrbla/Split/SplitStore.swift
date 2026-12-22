@@ -67,10 +67,12 @@ final class SplitStore {
 
     /// Odpoví na žádost a potvrzený podíl zapíše mezi moje transakce.
     func answer(_ message: ChatMessage, from owner: ChatPerson, accepts: Bool) async throws -> ChatMessage {
+        let account = store.owner
         if accepts, !accepting.contains(message.id) { accepting.append(message.id) }
         do {
             let answered: Answered = try await session.send("POST", "chats/splits/\(message.id)/\(accepts ? "accept" : "decline")")
-            record(answered.message, from: owner)
+            // Mezitím se mohl přihlásit někdo jiný, tomu výdaj nepatří.
+            if store.owner == account { record(answered.message, from: owner) }
             return answered.message
         } catch let error as ServerError where error.status != 0 {
             // Server odmítl, zapisovat není co.

@@ -52,7 +52,7 @@ struct ProfileView: View {
                 authState.logOut()
             }
         } message: {
-            Text("Budete odhlášeni z vašeho účtu. Lokální data výdajů zůstanou v zařízení.")
+            Text("Budete odhlášeni z vašeho účtu. Výdaje zůstanou v zařízení a uvidíte je zase po přihlášení ke stejnému účtu.")
         }
     }
 

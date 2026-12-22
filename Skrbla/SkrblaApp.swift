@@ -58,6 +58,7 @@ struct SkrblaApp: App {
                     })
                 } else {
                     ContentView()
+                        .id(authState.accountSwitches)
                 }
 
                 if scenePhase == .background {
