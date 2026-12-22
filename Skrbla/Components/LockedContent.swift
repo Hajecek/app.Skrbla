@@ -2,27 +2,25 @@
 //  LockedContent.swift
 //  Skrbla
 //
-//  Systémový panel leží nad zámkem aplikace i nad PrivacyScreen. Tenhle modifikátor
-//  jeho obsah na pozadí a po zamčení zakryje a po zamčení ho bez animace zavře.
+//  Systémový panel leží nad zámkem aplikace. Tenhle modifikátor jeho obsah po zamčení
+//  zakryje a panel bez animace zavře. Mimo popředí kryje celou aplikaci PrivacyCover.
 //
 
 import SwiftUI
 
 private struct LockedContent: ViewModifier {
-    @Environment(\.scenePhase) private var scenePhase
     @Environment(\.sessionUnlocked) private var sessionUnlocked
+    @Environment(\.colorScheme) private var scheme
     @Environment(\.dismiss) private var dismiss
 
     func body(content: Content) -> some View {
         content
             .overlay {
-                if scenePhase == .background || !sessionUnlocked {
-                    ZStack {
-                        Color.black
-                        PrivacyScreen()
-                    }
-                    .ignoresSafeArea()
-                    .transition(.identity)
+                if !sessionUnlocked {
+                    // Bez maskota: při návratu by se zdvojil s tím ze systémového snímku.
+                    SkrblaTheme.background(scheme)
+                        .ignoresSafeArea()
+                        .transition(.identity)
                 }
             }
             .onChange(of: sessionUnlocked) { _, isUnlocked in

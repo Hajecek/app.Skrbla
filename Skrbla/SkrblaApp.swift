@@ -37,6 +37,12 @@ struct SkrblaApp: App {
         authState.isLoggedIn && hasCompletedOnboarding && sessionUnlock.needsVerification
     }
 
+    /// Zakrývá se už při vytažení do přepínače aplikací, kdy je scéna teprve inactive.
+    /// Zámek a úvod obsah kryjí samy a výzva Face ID nad nimi také přepíná na inactive.
+    private var needsPrivacyCover: Bool {
+        scenePhase != .active && authState.isLoggedIn && hasCompletedOnboarding && !isLocked && !showsCover
+    }
+
     private var preferredColorScheme: ColorScheme? {
         switch appearanceModeRaw {
         case "light": return .light
@@ -59,12 +65,6 @@ struct SkrblaApp: App {
                 } else {
                     ContentView()
                         .id(authState.accountSwitches)
-                }
-
-                if scenePhase == .background {
-                    PrivacyScreen()
-                        .ignoresSafeArea()
-                        .zIndex(2)
                 }
 
                 if isLocked || showsCover {
@@ -114,6 +114,9 @@ struct SkrblaApp: App {
                 } else {
                     sessionUnlock.lock(needsVerification: false)
                 }
+            }
+            .onChange(of: needsPrivacyCover) { _, isNeeded in
+                PrivacyCover.shared.setVisible(isNeeded)
             }
             .onChange(of: scenePhase) { _, newPhase in
                 switch newPhase {

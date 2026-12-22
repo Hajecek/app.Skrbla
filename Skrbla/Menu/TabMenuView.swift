@@ -201,7 +201,7 @@ struct TabMenuView: View {
                 .id(splitting.id)
             }
 
-            // Záměrně ne fullScreenCover: ten by překryl zámek aplikace i PrivacyScreen.
+            // Záměrně ne fullScreenCover: ten by překryl zámek aplikace.
             Color.black
                 .opacity(0.35 * addProgress)
                 .ignoresSafeArea()
