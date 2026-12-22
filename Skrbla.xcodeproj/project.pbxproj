@@ -123,8 +123,8 @@
 		07906B682E723CE300F865B6 /* SkrblaWidget */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
 			exceptions = (
-				07906B7C2E723CE500F865B6 /* Exceptions for "SkrblaWidget" folder in "SkrblaWidgetExtension" target */,
 				07B2D0022F9A00010000F001 /* Exceptions for "SkrblaWidget" folder in "Skrbla" target */,
+				07906B7C2E723CE500F865B6 /* Exceptions for "SkrblaWidget" folder in "SkrblaWidgetExtension" target */,
 			);
 			path = SkrblaWidget;
 			sourceTree = "<group>";
