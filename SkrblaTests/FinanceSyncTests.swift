@@ -1,0 +1,273 @@
+//
+//  FinanceSyncTests.swift
+//  SkrblaTests
+//
+//  Synchronizace financí: fronta změn v telefonu a přebírání stavu ze serveru.
+//
+
+import Foundation
+import Testing
+@testable import Skrbla
+
+@MainActor
+final class FinanceSyncTests {
+    private let suite = "FinanceSyncTests.\(UUID())"
+    private let defaults: UserDefaults
+
+    init() { defaults = UserDefaults(suiteName: suite)! }
+    deinit { UserDefaults.standard.removePersistentDomain(forName: suite) }
+
+    /// Server v paměti: uloží, co přijde, a vrátí stav.
+    private final class Server {
+        var expenses: [String: [String: Any]] = [:]
+        var subscriptions: [String: [String: Any]] = [:]
+        var budget = 0.0
+        var requests: [[String: Any]] = []
+        var isOffline = false
+        var taken: Set<String> = []
+        var invalid: Set<String> = []
+        /// Co se stane v telefonu, než dorazí odpověď.
+        var beforeReply: (() -> Void)?
+
+        func reply(_ body: [String: Any]) throws -> FinanceSyncResponse {
+            if isOffline { throw ServerError.offline }
+            requests.append(body)
+            var rejected: [[String: String]] = []
+            func store(_ key: String, _ records: inout [String: [String: Any]]) {
+                for record in body[key] as? [[String: Any]] ?? [] {
+                    let id = record["id"] as! String
+                    if taken.contains(id) {
+                        rejected.append(["id": id, "reason": "taken"])
+                    } else if invalid.contains(id) {
+                        rejected.append(["id": id, "reason": "invalid"])
+                    } else {
+                        records[id] = record["deleted"] == nil ? record : nil
+                    }
+                }
+            }
+            store("expenses", &expenses)
+            store("subscriptions", &subscriptions)
+            if let new = body["budget"] as? [String: Any] { budget = new["amount"] as! Double }
+            beforeReply?()
+            beforeReply = nil
+            var answer: [String: Any] = ["rejected": rejected]
+            if body["more"] as? Bool != true {
+                answer["version"] = "v\(requests.count)"
+                answer["snapshot"] = [
+                    "expenses": Array(expenses.values), "subscriptions": Array(subscriptions.values), "budget": budget
+                ]
+            }
+            // Stejná cesta jako u skutečné odpovědi.
+            return try ServerSession.decode(FinanceSyncResponse.self, JSONSerialization.data(withJSONObject: answer))
+        }
+    }
+
+    private func phone(_ server: Server, owner: String? = "jana", account: String? = "jana") -> (FinanceStore, FinanceSync) {
+        let store = FinanceStore(defaults: UserDefaults(suiteName: "\(suite).\(UUID())")!)
+        store.open(owner)
+        return (store, FinanceSync(store: store) { try server.reply($0) } account: { account })
+    }
+
+    private func expense(_ title: String, amount: Double = 100, date: Date = Date()) -> Expense {
+        Expense(title: title, amount: amount, category: .food, date: date)
+    }
+
+    @Test func dataAppearOnSecondPhone() async {
+        let server = Server()
+        let (first, firstSync) = phone(server)
+        let person = ChatPerson(id: "p", username: "petr", name: "Petr", avatarUrl: "https://x/y.jpg")
+        var lunch = expense("Oběd 🍜", amount: 189.9)
+        lunch.note = "S Petrem"
+        lunch.isHiddenFromHome = true
+        lunch.split = ExpenseSplit(id: "s", total: 379.8, shares: [SplitShare(person: person, amount: 189.9, state: .accepted)])
+        first.addExpense(lunch)
+        first.addExpense(Expense(title: "Výplata", amount: 40_000, category: .other, kind: .income, isExcludedFromAnalytics: true))
+        first.addSubscription(SubscriptionItem(name: "Voda", amount: 900, cycle: .quarterly, category: .housing, isActive: false, note: "Záloha"))
+        first.monthlyBudget = 20_000
+        #expect(first.pendingCount == 4)
+        await firstSync.sync()
+        #expect(first.pendingCount == 0)
+        #expect(first.expenses.contains(lunch))
+
+        let (second, secondSync) = phone(server)
+        await secondSync.sync()
+        let copy = second.expenses.first { $0.id == lunch.id }
+        #expect(copy?.title == lunch.title && copy?.amount == 189.9 && copy?.note == "S Petrem")
+        #expect(copy?.isHiddenFromHome == true && copy?.split == lunch.split)
+        #expect(abs((copy?.date ?? .distantPast).timeIntervalSince(lunch.date)) < 1)
+        #expect(second.expenses.contains { $0.kind == .income && $0.isExcludedFromAnalytics })
+        #expect(second.subscriptions.first?.cycle == .quarterly && second.subscriptions.first?.isActive == false)
+        #expect(second.subscriptions.first?.note == "Záloha")
+        #expect(second.monthlyBudget == 20_000)
+        // Přijatá data se neposílají zpátky.
+        #expect(second.pendingCount == 0)
+
+        second.deleteExpense(id: lunch.id)
+        await secondSync.sync()
+        await firstSync.sync()
+        #expect(first.expenses.map(\.title) == ["Výplata"])
+    }
+
+    @Test func offlineChangesSurviveRestart() async {
+        let server = Server()
+        server.isOffline = true
+        let store = FinanceStore(defaults: defaults)
+        store.open("jana")
+        store.addExpense(expense("Bez signálu"))
+        let sync = FinanceSync(store: store) { try server.reply($0) } account: { "jana" }
+        await sync.sync()
+        #expect(sync.failure != nil && store.pendingCount == 1 && store.expenses.count == 1)
+
+        server.isOffline = false
+        let restarted = FinanceStore(defaults: defaults)
+        restarted.open("jana")
+        let again = FinanceSync(store: restarted) { try server.reply($0) } account: { "jana" }
+        await again.sync()
+        #expect(server.expenses.count == 1 && restarted.pendingCount == 0 && again.failure == nil)
+    }
+
+    @Test func dataFromBeforeSyncUploadOnceWithUnknownTime() async throws {
+        let old = expense("Staré")
+        defaults.set(1, forKey: "Skrbla.dataVersion")
+        defaults.set(try JSONEncoder().encode([old]), forKey: "Skrbla.expenses.jana")
+        defaults.set(900.0, forKey: "Skrbla.monthlyBudget.jana")
+        let server = Server()
+        let store = FinanceStore(defaults: defaults)
+        store.open("jana")
+        let sync = FinanceSync(store: store) { try server.reply($0) } account: { "jana" }
+        await sync.sync()
+        let sent = (server.requests.first?["expenses"] as? [[String: Any]])?.first
+        #expect(sent?["changed_at"] as? Int == 0 && sent?["id"] as? String == old.id.uuidString.lowercased())
+        #expect((server.requests.first?["budget"] as? [String: Any])?["changed_at"] as? Int == 0)
+        store.open(nil)
+        store.open("jana")
+        #expect(store.pendingCount == 0)
+    }
+
+    @Test func guestStaysInPhoneUntilSignIn() async {
+        let server = Server()
+        let (store, sync) = phone(server, owner: LocalUser.guestOwner, account: "jana")
+        store.addExpense(expense("Host"))
+        store.monthlyBudget = 5_000
+        await sync.sync()
+        #expect(server.requests.isEmpty && store.pendingCount == 0)
+
+        store.open("jana")
+        store.takeOver(LocalUser.guestOwner)
+        #expect(store.journal.budget == 0 && store.journal.expenses.values.allSatisfy { $0 == 0 })
+        await sync.sync()
+        #expect(server.expenses.count == 1)
+    }
+
+    @Test func otherAccountIsNeverSent() async {
+        let server = Server()
+        let (store, sync) = phone(server, owner: "jana", account: "petr")
+        store.addExpense(expense("Jana"))
+        await sync.sync()
+        #expect(server.requests.isEmpty && store.pendingCount == 1)
+    }
+
+    @Test func replyForPreviousAccountIsIgnored() async {
+        let server = Server()
+        let (store, sync) = phone(server)
+        store.addExpense(expense("Jana"))
+        server.beforeReply = { store.open("petr") }
+        await sync.sync()
+        #expect(store.expenses.isEmpty && store.journal.known.isEmpty)
+        store.open("jana")
+        #expect(store.expenses.count == 1)
+    }
+
+    @Test func changeDuringSyncIsKeptAndSent() async {
+        let server = Server()
+        let (store, sync) = phone(server)
+        var item = expense("Původní")
+        store.addExpense(item)
+        server.beforeReply = {
+            item.title = "Opravený"
+            store.updateExpense(item)
+        }
+        await sync.sync()
+        #expect(store.expenses.first?.title == "Opravený" && store.pendingCount == 0)
+        #expect(server.expenses.values.first?["title"] as? String == "Opravený")
+    }
+
+    @Test func recordDeletedElsewhereDisappearsButRefusedStays() async {
+        let server = Server()
+        let (store, sync) = phone(server)
+        let gone = expense("Smazaný jinde")
+        let bad = expense("Odmítnutý")
+        server.invalid = [bad.id.uuidString.lowercased()]
+        store.addExpense(gone)
+        store.addExpense(bad)
+        await sync.sync()
+        server.expenses = [:]
+        await sync.sync()
+        #expect(store.expenses.map(\.title) == ["Odmítnutý"])
+        #expect(store.journal.refused == [bad.id] && store.pendingCount == 0)
+    }
+
+    @Test func takenIDGetsNewOne() async {
+        let server = Server()
+        let (store, sync) = phone(server)
+        let item = expense("Ze zálohy")
+        server.taken = [item.id.uuidString.lowercased()]
+        store.addExpense(item)
+        await sync.sync()
+        #expect(store.expenses.count == 1 && store.expenses.first?.id != item.id)
+        #expect(server.expenses.count == 1 && store.pendingCount == 0)
+    }
+
+    @Test func undoneDeletionComesBack() async {
+        let server = Server()
+        let (store, sync) = phone(server)
+        let item = expense("Zpět")
+        store.addExpense(item)
+        await sync.sync()
+        store.deleteExpense(id: item.id)
+        await sync.sync()
+        #expect(server.expenses.isEmpty)
+        store.restoreExpense(item, at: 0)
+        await sync.sync()
+        #expect(server.expenses.count == 1)
+    }
+
+    @Test func manyChangesGoInBatches() async {
+        let server = Server()
+        let (store, sync) = phone(server)
+        store.expenses = (0..<450).map { expense("\($0)") }
+        store.monthlyBudget = 1_000
+        await sync.sync()
+        #expect(server.requests.count == 3 && server.expenses.count == 450 && server.budget == 1_000)
+        #expect(store.expenses.count == 450 && store.pendingCount == 0)
+    }
+
+    @Test func clearingRemovesEverythingFromServer() async {
+        let server = Server()
+        let (store, sync) = phone(server)
+        store.addExpense(expense("A"))
+        store.addSubscription(SubscriptionItem(name: "B", amount: 1))
+        store.monthlyBudget = 10
+        await sync.sync()
+        store.clearAllData()
+        await sync.sync()
+        #expect(server.expenses.isEmpty && server.subscriptions.isEmpty && server.budget == 0)
+    }
+
+    @Test func testDataStayInPhone() async {
+        let server = Server()
+        let (store, sync) = phone(server)
+        store.fillWithTestData()
+        store.addExpense(expense("Vlastní"))
+        let count = store.expenses.count
+        await sync.sync()
+        #expect(server.expenses.count == 1 && server.subscriptions.isEmpty && server.budget == 0)
+        #expect(store.expenses.count == count && store.monthlyBudget == TestData.monthlyBudget)
+    }
+
+    @Test func dayDoesNotDependOnTime() {
+        let day = FinanceDay.date("2026-03-29")
+        #expect(day.map(FinanceDay.string) == "2026-03-29")
+        #expect(BillingCycle.allCases.allSatisfy { BillingCycle(serverValue: $0.serverValue) == $0 })
+    }
+}

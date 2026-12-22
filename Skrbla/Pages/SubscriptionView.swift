@@ -202,7 +202,7 @@ struct SubscriptionEditorView: View {
         .onAppear {
             guard let item else { return }
             name = item.name
-            amountText = String(format: "%.0f", item.amount)
+            amountText = item.amount.formatted(.number.grouping(.never).precision(.fractionLength(0...2)))
             cycle = item.cycle
             nextBillingDate = item.nextBillingDate
             isActive = item.isActive
@@ -221,6 +221,7 @@ struct SubscriptionEditorView: View {
             name: name.trimmingCharacters(in: .whitespacesAndNewlines),
             amount: parsedAmount,
             cycle: cycle,
+            category: item?.category ?? .subscriptions,
             nextBillingDate: nextBillingDate,
             isActive: isActive,
             note: note.trimmingCharacters(in: .whitespacesAndNewlines)

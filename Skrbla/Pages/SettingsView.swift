@@ -23,6 +23,8 @@ private enum AppearanceMode: String, CaseIterable, Identifiable {
 
 struct SettingsView: View {
     @EnvironmentObject private var financeStore: FinanceStore
+    @ObservedObject private var financeSync = FinanceSync.shared
+    @ObservedObject private var serverSession = ServerSession.shared
     @EnvironmentObject private var appDelegate: AppDelegate
     @Environment(\.colorScheme) private var colorScheme
     @AppStorage("settings.appearance.mode") private var appearanceRaw: String = AppearanceMode.system.rawValue
@@ -141,13 +143,16 @@ struct SettingsView: View {
             }
 
             Section {
-                Button("Vymazat lokální data", role: .destructive) {
+                LabeledContent("Uložení", value: storageStatus)
+                Button(isOnServer ? "Vymazat data z účtu" : "Vymazat data z telefonu", role: .destructive) {
                     showClearConfirm = true
                 }
             } header: {
                 Text("Data")
             } footer: {
-                Text("Smaže výdaje a předplatná uložená v zařízení. SQL backend zatím není.")
+                Text(isOnServer
+                    ? "Výdaje, předplatná a rozpočet jsou uložené u tvého účtu. Po přihlášení je uvidíš i na jiném telefonu."
+                    : "Výdaje, předplatná a rozpočet jsou jen v tomhle telefonu. Do účtu se uloží, až se přihlásíš.")
             }
 
             #if DEBUG
@@ -171,7 +176,6 @@ struct SettingsView: View {
 
             Section {
                 LabeledContent("Aplikace", value: "Skrbla")
-                LabeledContent("Úložiště", value: "Lokální (UserDefaults)")
                 LabeledContent("", value: appVersion)
             } header: {
                 Text("O aplikaci")
@@ -186,14 +190,30 @@ struct SettingsView: View {
             budgetText = String(format: "%.0f", financeStore.monthlyBudget)
             appDelegate.preparePushNotifications()
         }
-        .alert("Vymazat všechna lokální data?", isPresented: $showClearConfirm) {
-            Button("Vymazat", role: .destructive) {
+        .alert(isOnServer ? "Vymazat data ze všech zařízení?" : "Vymazat data z telefonu?", isPresented: $showClearConfirm) {
+            Button(isOnServer ? "Vymazat všude" : "Vymazat", role: .destructive) {
                 financeStore.clearAllData()
             }
             Button("Zrušit", role: .cancel) {}
         } message: {
-            Text("Tato akce nejde vrátit.")
+            Text(isOnServer
+                ? "Všechny výdaje, příjmy, předplatná i rozpočet zmizí z tohoto telefonu, ze serveru, z webu i ze všech ostatních zařízení. Týká se to i předplatných zadaných na webu. Pohyby stažené z banky zůstanou. Nejde to vrátit."
+                : "Výdaje, předplatná a rozpočet zmizí z tohoto telefonu. Nejde to vrátit.")
         }
+    }
+
+    private var isOnServer: Bool { LocalUser.isServerOwner(financeStore.owner) }
+
+    private var storageStatus: String {
+        guard isOnServer else { return "Jen v telefonu" }
+        if serverSession.user?.id != financeStore.owner { return "Přihlas se znovu" }
+        if financeSync.isRunning { return "Ukládám…" }
+        let count = financeStore.pendingCount
+        if count > 0 { return "Čeká na odeslání: \(count)" }
+        if financeSync.failure != nil { return "Server neodpovídá" }
+        let refused = financeStore.journal.refused.count
+        if refused > 0 { return "Server nepřijal: \(refused)" }
+        return "V účtu"
     }
 
     #if DEBUG

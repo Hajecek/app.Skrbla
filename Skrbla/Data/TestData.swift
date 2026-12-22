@@ -213,6 +213,7 @@ struct TestData {
             ("Bedýnka zeleniny", 389, .weekly, .food, 3, true, "Každý týden"),
             ("Lítačka", 3_650, .yearly, .transport, 120, true, ""),
             ("Pojištění domácnosti", 2_890, .yearly, .housing, 260, true, ""),
+            ("Vodné a stočné", 1_450, .quarterly, .housing, 45, true, "Záloha"),
             ("Doména a hosting", 1_188, .yearly, .other, 35, true, ""),
             ("Předplatné s opravdu dlouhým názvem, který se nevejde na řádek", 149, .monthly, .subscriptions, 18, true, ""),
             ("Platba po splatnosti", 199, .monthly, .subscriptions, -6, true, "Datum v minulosti"),
@@ -245,13 +246,13 @@ extension FinanceStore {
         let data = TestData.generate()
         expenses = expenses.filter { !TestData.isTest($0.id) } + data.expenses
         subscriptions = subscriptions.filter { !TestData.isTest($0.id) } + data.subscriptions
-        if monthlyBudget == 0 { monthlyBudget = TestData.monthlyBudget }
+        if monthlyBudget == 0 { withoutSync { monthlyBudget = TestData.monthlyBudget } }
     }
 
     func removeTestData() {
         expenses.removeAll { TestData.isTest($0.id) }
         subscriptions.removeAll { TestData.isTest($0.id) }
-        if monthlyBudget == TestData.monthlyBudget { monthlyBudget = 0 }
+        if monthlyBudget == TestData.monthlyBudget { withoutSync { monthlyBudget = 0 } }
     }
 }
 #endif

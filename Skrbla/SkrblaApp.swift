@@ -104,6 +104,7 @@ struct SkrblaApp: App {
             .onAppear {
                 if !authState.isLoggedIn { sessionUnlock.lock(needsVerification: false) }
                 LiveActivityManager.shared.start(store: .shared, isSignedIn: authState.isLoggedIn)
+                FinanceSync.shared.start()
             }
             .onChange(of: authState.isLoggedIn) { _, isLoggedIn in
                 LiveActivityManager.shared.setSignedIn(isLoggedIn)
@@ -119,6 +120,7 @@ struct SkrblaApp: App {
                 case .background:
                     backgroundedAt = Date()
                     LiveActivityManager.shared.appMovedToBackground()
+                    FinanceSync.shared.finishInBackground()
                 case .inactive, .active:
                     // Při návratu jde scéna přes inactive, zamknout se má dřív, než je obsah vidět.
                     if let at = backgroundedAt, Date().timeIntervalSince(at) >= lockDelay {
@@ -126,7 +128,10 @@ struct SkrblaApp: App {
                         coverID += 1
                         sessionUnlock.lock(needsVerification: authState.isLoggedIn)
                     }
-                    if newPhase == .active { backgroundedAt = nil }
+                    if newPhase == .active {
+                        backgroundedAt = nil
+                        FinanceSync.shared.syncSoon()
+                    }
                 default:
                     break
                 }

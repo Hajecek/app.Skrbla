@@ -14,9 +14,6 @@ final class AuthState: ObservableObject {
     private let userKey = "Skrbla.currentUser"
     private let appleProfilesKey = "Skrbla.appleProfiles"
     private static let guestEmail = "host@skrbla.local"
-    private static let guestOwner = "guest"
-    /// Přihlášení ze starší verze, které nemá účet na serveru.
-    private static let localOwnerPrefix = "local-"
     private let appleSignIn = AppleSignIn()
     private let googleSignIn = GoogleSignIn()
 
@@ -56,7 +53,7 @@ final class AuthState: ObservableObject {
         // Uživatel ze starší verze ještě vlastníka dat nemá.
         if isLoggedIn, var user = currentUser, user.owner == nil {
             let owner = ServerSession.shared.user?.id
-                ?? (user.email == Self.guestEmail ? Self.guestOwner : Self.localOwnerPrefix + user.email)
+                ?? (user.email == Self.guestEmail ? LocalUser.guestOwner : LocalUser.localOwnerPrefix + user.email)
             DashboardStore.rename(from: user.email, to: owner)
             user.owner = owner
             currentUser = user
@@ -100,7 +97,7 @@ final class AuthState: ObservableObject {
         guard !isLoggedIn || currentUser?.owner != account.id else { return }
         // Starší verze držela rozložení Domů podle e-mailu.
         DashboardStore.rename(from: account.email, to: account.id)
-        if isLoggedIn, var user = currentUser, let old = user.owner, old == Self.guestOwner || old.hasPrefix(Self.localOwnerPrefix) {
+        if isLoggedIn, var user = currentUser, let old = user.owner, !LocalUser.isServerOwner(old) {
             // Host si k datům v telefonu založil účet, takže patří jemu.
             DashboardStore.rename(from: old, to: account.id)
             if Self.isPlaceholder(user.email) {
@@ -122,7 +119,7 @@ final class AuthState: ObservableObject {
     }
 
     func continueAsGuest() {
-        let user = LocalUser(name: "Host", email: Self.guestEmail, owner: Self.guestOwner)
+        let user = LocalUser(name: "Host", email: Self.guestEmail, owner: LocalUser.guestOwner)
         setLoggedIn(true, user: user)
     }
 

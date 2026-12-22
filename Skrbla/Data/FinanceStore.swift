@@ -3,7 +3,7 @@
 //  Skrbla
 //
 //  Lokální úložiště výdajů a předplatných (UserDefaults), pro každý účet zvlášť.
-//  Později se napojí na databázi.
+//  Na server je posílá `FinanceSync`.
 //
 
 import Foundation
@@ -29,7 +29,8 @@ final class FinanceStore: ObservableObject {
     private static let expensesKey = "Skrbla.expenses"
     private static let subscriptionsKey = "Skrbla.subscriptions"
     private static let budgetKey = "Skrbla.monthlyBudget"
-    private static let keys = [expensesKey, subscriptionsKey, budgetKey]
+    private static let journalKey = "Skrbla.sync"
+    private static let keys = [expensesKey, subscriptionsKey, budgetKey, journalKey]
     private let dataVersionKey = "Skrbla.dataVersion"
     /// Zvýš při změně, která má jednorázově vymazat lokální data.
     private let currentDataVersion = 1
@@ -38,17 +39,40 @@ final class FinanceStore: ObservableObject {
     /// Čí data jsou otevřená (`LocalUser.owner`). Bez vlastníka je úložiště prázdné a nic neukládá.
     private(set) var owner: String?
     private var isLoading = false
+    /// Čas, se kterým se změny zapíšou do `journal`. Převzatá data ho mají 0, `nil` = teď.
+    private var changeTime: Double?
+    /// Právě se zapisuje stav ze serveru, tomu se nic neposílá zpátky.
+    private var isApplying = false
+
+    /// Neodeslané změny otevřeného účtu.
+    @Published private(set) var journal = FinanceJournal()
+    /// Přibyla změna k odeslání.
+    let changes = PassthroughSubject<Void, Never>()
+    /// Otevřel se účet nebo převzal cizí data.
+    let openings = PassthroughSubject<Void, Never>()
+
+    var pendingCount: Int { journal.count }
 
     @Published var expenses: [Expense] = [] {
-        didSet { save(expenses, Self.expensesKey) }
+        didSet {
+            save(expenses, Self.expensesKey)
+            track(\.expenses, oldValue, expenses)
+        }
     }
 
     @Published var subscriptions: [SubscriptionItem] = [] {
-        didSet { save(subscriptions, Self.subscriptionsKey) }
+        didSet {
+            save(subscriptions, Self.subscriptionsKey)
+            track(\.subscriptions, oldValue, subscriptions)
+        }
     }
 
     @Published var monthlyBudget: Double = 0 {
-        didSet { save(monthlyBudget, Self.budgetKey) }
+        didSet {
+            save(monthlyBudget, Self.budgetKey)
+            guard monthlyBudget != oldValue else { return }
+            track { $0.budget = $1 }
+        }
     }
 
     init(defaults: UserDefaults = .standard) {
@@ -66,8 +90,10 @@ final class FinanceStore: ObservableObject {
         guard owner != self.owner else { return }
         self.owner = owner
         show(owner.map(read) ?? Records())
+        openJournal()
         // Starší verze měla jedna data pro všechny. Dostane je jen první účet, který se otevře.
         if owner != nil { takeOver(nil) }
+        if owner != nil { openings.send() }
     }
 
     /// Otevřený účet převezme data jiného vlastníka a tomu nic nezbude.
@@ -75,6 +101,9 @@ final class FinanceStore: ObservableObject {
         guard let owner, owner != old else { return }
         let found = read(old)
         if !found.expenses.isEmpty || !found.subscriptions.isEmpty || found.monthlyBudget != 0 {
+            // Rozpočet, který už účet na serveru má, nesmí přepsat rozpočet hosta.
+            changeTime = 0
+            defer { changeTime = nil }
             var records = Records(expenses: expenses, subscriptions: subscriptions, monthlyBudget: monthlyBudget)
             records.merge(found)
             expenses = records.expenses
@@ -82,6 +111,7 @@ final class FinanceStore: ObservableObject {
             monthlyBudget = records.monthlyBudget
         }
         remove(old)
+        if old != nil { openings.send() }
     }
 
     private func show(_ records: Records) {
@@ -90,6 +120,181 @@ final class FinanceStore: ObservableObject {
         expenses = records.expenses
         subscriptions = records.subscriptions
         monthlyBudget = records.monthlyBudget
+    }
+
+    // MARK: - Synchronizace
+
+    private func openJournal() {
+        journal = FinanceJournal()
+        guard let owner, LocalUser.isServerOwner(owner) else { return }
+        if let data = defaults.data(forKey: Self.key(Self.journalKey, owner)),
+           let saved = try? JSONDecoder().decode(FinanceJournal.self, from: data) {
+            journal = saved
+            return
+        }
+        // Data z doby před synchronizací: nahraje se všechno, čas změny není známý.
+        for expense in expenses where Self.isSynced(expense.id) { journal.expenses[expense.id] = 0 }
+        for item in subscriptions where Self.isSynced(item.id) { journal.subscriptions[item.id] = 0 }
+        if monthlyBudget > 0 { journal.budget = 0 }
+        saveJournal()
+    }
+
+    private func saveJournal() {
+        guard let owner, LocalUser.isServerOwner(owner), let data = try? JSONEncoder().encode(journal) else { return }
+        defaults.set(data, forKey: Self.key(Self.journalKey, owner))
+    }
+
+    /// Vygenerovaná testovací data na server nepatří.
+    private static func isSynced(_ id: UUID) -> Bool {
+        #if DEBUG
+        return !TestData.isTest(id)
+        #else
+        return true
+        #endif
+    }
+
+    private func track(_ change: (inout FinanceJournal, Double) -> Void) {
+        guard !isLoading, !isApplying, LocalUser.isServerOwner(owner) else { return }
+        var updated = journal
+        change(&updated, changeTime ?? Date().timeIntervalSince1970)
+        guard updated != journal else { return }
+        journal = updated
+        saveJournal()
+        changes.send()
+    }
+
+    /// Najde přidané, změněné i smazané záznamy, ať už je změnil kdokoli.
+    private func track<T: Identifiable & Equatable>(
+        _ path: WritableKeyPath<FinanceJournal, [UUID: Double]>, _ old: [T], _ new: [T]
+    ) where T.ID == UUID {
+        track { journal, time in
+            let before = Dictionary(old.map { ($0.id, $0) }) { first, _ in first }
+            var removed = Set(before.keys)
+            for item in new {
+                removed.remove(item.id)
+                if before[item.id] != item, Self.isSynced(item.id) {
+                    journal[keyPath: path][item.id] = time
+                    journal.refused.remove(item.id)
+                }
+            }
+            for id in removed where Self.isSynced(id) {
+                journal[keyPath: path][id] = time
+                journal.refused.remove(id)
+            }
+        }
+    }
+
+    /// Tělo požadavku `POST sync`. Účet v něm server porovná s přihlášeným.
+    func syncBody(_ batch: FinanceJournal, more: Bool) -> [String: Any] {
+        func records<T: Identifiable>(
+            _ times: [UUID: Double], _ items: [T], _ fields: (T) -> [String: Any]
+        ) -> [[String: Any]] where T.ID == UUID {
+            let current = Dictionary(items.map { ($0.id, $0) }) { first, _ in first }
+            return times.map { id, time in
+                var record: [String: Any] = current[id].map(fields) ?? ["deleted": true]
+                record["id"] = id.uuidString.lowercased()
+                record["changed_at"] = Int(time)
+                record["known"] = journal.known.contains(id)
+                return record
+            }
+        }
+        var body: [String: Any] = [
+            "account": owner ?? "", "now": Date().timeIntervalSince1970, "more": more,
+            "expenses": records(batch.expenses, expenses, \.serverFields),
+            "subscriptions": records(batch.subscriptions, subscriptions, \.serverFields)
+        ]
+        if let time = batch.budget { body["budget"] = ["amount": monthlyBudget, "changed_at": Int(time)] }
+        if let version = journal.version { body["version"] = version }
+        return body
+    }
+
+    func apply(_ response: FinanceSyncResponse, sent: FinanceJournal) {
+        isApplying = true
+        defer { isApplying = false }
+        var updated = journal
+        updated.confirm(sent)
+        for rejected in response.rejected {
+            guard let id = UUID(uuidString: rejected.id) else { continue }
+            if rejected.reason == "taken" {
+                giveNewID(id, sent: sent, &updated)
+            } else {
+                updated.refused.insert(id)
+            }
+        }
+        if let snapshot = response.snapshot {
+            show(snapshot, &updated)
+        }
+        if let version = response.version {
+            updated.version = version
+            updated.syncedAt = Date()
+        }
+        journal = updated
+        saveJournal()
+    }
+
+    /// Stejné ID už má jiný účet, třeba po obnově telefonu ze zálohy.
+    private func giveNewID(_ id: UUID, sent: FinanceJournal, _ journal: inout FinanceJournal) {
+        let new = UUID()
+        if let index = expenses.firstIndex(where: { $0.id == id }) {
+            expenses[index].id = new
+            journal.expenses[new] = journal.expenses[id] ?? sent.expenses[id]
+        } else if let index = subscriptions.firstIndex(where: { $0.id == id }) {
+            subscriptions[index].id = new
+            journal.subscriptions[new] = journal.subscriptions[id] ?? sent.subscriptions[id]
+        }
+        journal.expenses[id] = nil
+        journal.subscriptions[id] = nil
+    }
+
+    /// Převezme stav ze serveru. Neodeslané změny a odmítnuté záznamy nechá, jak jsou v telefonu.
+    private func show(_ snapshot: FinanceSnapshot, _ journal: inout FinanceJournal) {
+        func merged<T: Identifiable>(
+            _ local: [T], _ server: [T], pending: [UUID: Double], refused: Set<UUID>
+        ) -> (items: [T], added: Bool) where T.ID == UUID {
+            var incoming = Dictionary(server.map { ($0.id, $0) }) { first, _ in first }
+            let kept: [T] = local.compactMap { item in
+                let new = incoming.removeValue(forKey: item.id)
+                return pending[item.id] != nil || refused.contains(item.id) || !Self.isSynced(item.id) ? item : new
+            }
+            // Co chybí v telefonu a čeká na odeslání, je tu smazané.
+            let added = server.filter { incoming[$0.id] != nil && pending[$0.id] == nil }
+            return (kept + added, !added.isEmpty)
+        }
+
+        let localExpenses = Dictionary(expenses.map { ($0.id, $0) }) { first, _ in first }
+        var (newExpenses, hasNew) = merged(
+            expenses, snapshot.expenses.map { $0.expense(local: localExpenses[$0.id]) },
+            pending: journal.expenses, refused: journal.refused
+        )
+        if hasNew { newExpenses.sort { $0.date > $1.date } }
+        if newExpenses != expenses { expenses = newExpenses }
+
+        let localItems = Dictionary(subscriptions.map { ($0.id, $0) }) { first, _ in first }
+        let newItems = merged(
+            subscriptions, snapshot.subscriptions.compactMap { $0.item(local: localItems[$0.id]) },
+            pending: journal.subscriptions, refused: journal.refused
+        ).items
+        if newItems != subscriptions { subscriptions = newItems }
+
+        if journal.budget == nil, monthlyBudget != snapshot.budget, !keepsTestBudget(snapshot.budget) {
+            monthlyBudget = snapshot.budget
+        }
+        journal.known = Set(snapshot.expenses.map(\.id)).union(snapshot.subscriptions.map(\.id))
+    }
+
+    private func keepsTestBudget(_ budget: Double) -> Bool {
+        #if DEBUG
+        return budget == 0 && monthlyBudget == TestData.monthlyBudget && expenses.contains { TestData.isTest($0.id) }
+        #else
+        return false
+        #endif
+    }
+
+    /// Změní data jen v telefonu.
+    func withoutSync(_ change: () -> Void) {
+        isApplying = true
+        defer { isApplying = false }
+        change()
     }
 
     // MARK: - Computed

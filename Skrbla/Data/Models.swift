@@ -118,6 +118,7 @@ struct Expense: Identifiable, Codable, Equatable {
 enum BillingCycle: String, Codable, CaseIterable, Identifiable {
     case weekly = "Týdně"
     case monthly = "Měsíčně"
+    case quarterly = "Čtvrtletně"
     case yearly = "Ročně"
 
     var id: String { rawValue }
@@ -126,6 +127,7 @@ enum BillingCycle: String, Codable, CaseIterable, Identifiable {
         switch self {
         case .weekly: return 52.0 / 12.0
         case .monthly: return 1
+        case .quarterly: return 1.0 / 3.0
         case .yearly: return 1.0 / 12.0
         }
     }
@@ -173,6 +175,16 @@ struct LocalUser: Codable, Equatable {
     var createdAt: Date
     /// Komu patří data v telefonu: ID účtu na serveru, nebo `guest`. E-mail si uživatel může přepsat, tohle ne.
     var owner: String?
+
+    static let guestOwner = "guest"
+    /// Přihlášení ze starší verze, které nemá účet na serveru.
+    static let localOwnerPrefix = "local-"
+
+    /// Data hosta a starších přihlášení bez účtu zůstávají jen v telefonu.
+    static func isServerOwner(_ owner: String?) -> Bool {
+        guard let owner else { return false }
+        return owner != guestOwner && !owner.hasPrefix(localOwnerPrefix)
+    }
 
     init(id: UUID = UUID(), name: String, email: String, createdAt: Date = Date(), owner: String? = nil) {
         self.id = id
