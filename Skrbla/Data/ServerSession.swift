@@ -62,6 +62,9 @@ enum ServerConfig {
         return URL(string: "https://skrbla.cz/api/v1")!
         #endif
     }
+
+    /// Web Skrbly, API leží v jeho složce `api/v1`.
+    static var siteURL: URL { baseURL.deletingLastPathComponent().deletingLastPathComponent() }
 }
 
 @MainActor
@@ -125,6 +128,19 @@ final class ServerSession: ObservableObject {
         try await authenticate("auth/register", [
             "first_name": firstName, "last_name": lastName, "email": email, "password": password
         ])
+    }
+
+    @discardableResult
+    func logIn(apple identity: AppleIdentity) async throws -> ServerUser {
+        try await authenticate("auth/apple", [
+            "id_token": identity.token, "nonce": identity.nonce,
+            "first_name": identity.givenName, "last_name": identity.familyName
+        ])
+    }
+
+    @discardableResult
+    func logIn(google ticket: GoogleTicket) async throws -> ServerUser {
+        try await authenticate("auth/google", ["ticket": ticket.ticket, "verifier": ticket.verifier])
     }
 
     func logOut() {

@@ -534,7 +534,7 @@ private struct BlockedPeopleView: View {
 
 // MARK: - Účet na serveru
 
-/// Kdo je v aplikaci přes Apple, Google nebo jako host, potřebuje pro zprávy účet na serveru.
+/// Kdo je v aplikaci jako host, potřebuje pro zprávy účet na serveru.
 private struct ConnectAccountView: View {
     @EnvironmentObject private var authState: AuthState
     @State private var email = ""
@@ -553,10 +553,14 @@ private struct ConnectAccountView: View {
                 Text("Zprávy potřebují účet Skrbla")
                     .font(.title2.weight(.bold))
                     .multilineTextAlignment(.center)
-                Text("Přihlas se e-mailem, ať tě ostatní najdou. Výdaje a rozpočet zůstanou jen v telefonu.")
+                Text("Přihlas se, ať tě ostatní najdou. Výdaje a rozpočet zůstanou jen v telefonu.")
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
                     .padding(.bottom, 8)
+
+                AuthProviderButtons()
+                if let authError = authState.authError { SkrblaFailureNote(message: authError) }
+                SkrblaOrDivider(title: "nebo e-mailem")
 
                 TextField("E-mail", text: $email)
                     .textContentType(.username)
@@ -589,6 +593,8 @@ private struct ConnectAccountView: View {
         .background { MessagesBackdrop() }
         .toolbarBackground(.hidden, for: .navigationBar)
         .scrollDismissesKeyboard(.interactively)
+        .disabled(authState.isBusy || isLoading)
+        .onAppear { authState.authError = nil }
         .sheet(isPresented: $isRegistering) {
             RegisterView(connectsOnly: true).hiddenWhenLocked()
         }

@@ -2,12 +2,10 @@
 //  AuthState.swift
 //  Skrbla
 //
-//  Globální stav přihlášení. E-mail se ověřuje na serveru, Apple, Google a host jsou zatím jen v telefonu.
+//  Globální stav přihlášení. E-mail, Apple i Google ověřuje server, jen host zůstává v telefonu.
 //
 
 import Combine
-import FirebaseAuth
-import FirebaseCore
 import Foundation
 
 @MainActor
@@ -17,6 +15,7 @@ final class AuthState: ObservableObject {
     private let appleProfilesKey = "Skrbla.appleProfiles"
     private static let guestEmail = "host@skrbla.local"
     private let appleSignIn = AppleSignIn()
+    private let googleSignIn = GoogleSignIn()
 
     @Published var isBusy = false
     @Published var authError: String?
@@ -75,14 +74,19 @@ final class AuthState: ObservableObject {
             let account = try await request()
             if !isLoggedIn {
                 setLoggedIn(true, user: LocalUser(name: account.displayName, email: account.email))
-            } else if currentUser?.email == Self.guestEmail {
-                // Host dostane jméno a e-mail účtu, jeho data v telefonu zůstanou.
+            } else if Self.isPlaceholder(currentUser?.email) {
+                // Kdo zatím nemá skutečný e-mail, dostane jméno a e-mail účtu. Jeho data v telefonu zůstanou.
                 updateProfile(name: account.displayName, email: account.email)
             }
             return nil
         } catch {
             return error.localizedDescription
         }
+    }
+
+    private static func isPlaceholder(_ email: String?) -> Bool {
+        guard let email else { return false }
+        return email == guestEmail || email.hasSuffix("@appleid.skrbla") || email.hasSuffix("@google.skrbla")
     }
 
     func continueAsGuest() {
@@ -105,101 +109,62 @@ final class AuthState: ObservableObject {
     }
 
     func signInWithApple() async {
-        guard !isBusy else { return }
-        isBusy = true
-        authError = nil
-        defer { isBusy = false }
-        do {
-            let identity = try await appleSignIn.signIn()
-            let saved = appleProfile(for: identity.userID)
-            let email = (identity.email ?? saved?.email)?
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-                .lowercased()
-            let resolvedEmail = (email?.isEmpty == false) ? email! : "\(identity.userID)@appleid.skrbla"
-            let givenName = identity.fullName ?? saved?.name
-            let name = (givenName?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
-                ? givenName!.trimmingCharacters(in: .whitespacesAndNewlines)
-                : "Uživatel"
-            saveAppleProfile(id: identity.userID, name: name, email: resolvedEmail)
-            setLoggedIn(true, user: LocalUser(name: name, email: resolvedEmail))
-        } catch AppleSignInError.cancelled {
-            return
-        } catch {
-            authError = "Přihlášení přes Apple se nepovedlo. Zkus to znovu."
+        await signIn(failure: "Přihlášení přes Apple se nepovedlo. Zkus to znovu.") {
+            var identity = try await self.appleSignIn.signIn()
+            if identity.givenName.isEmpty && identity.familyName.isEmpty {
+                // Jméno z prvního přihlášení, kdyby tehdy nedorazilo na server.
+                (identity.givenName, identity.familyName) = self.savedAppleName(for: identity.userID)
+            } else {
+                self.saveAppleName(identity)
+            }
+            return await self.connect { try await ServerSession.shared.logIn(apple: identity) }
         }
     }
 
     func signInWithGoogle() async {
+        await signIn(failure: "Přihlášení přes Google se nepovedlo. Zkus to znovu.") {
+            let ticket = try await self.googleSignIn.signIn()
+            return await self.connect { try await ServerSession.shared.logIn(google: ticket) }
+        }
+    }
+
+    private func signIn(failure: String, _ flow: () async throws -> String?) async {
         guard !isBusy else { return }
         isBusy = true
         authError = nil
         defer { isBusy = false }
-        guard FirebaseApp.app() != nil else {
-            authError = "Google přihlášení teď není dostupné."
-            return
-        }
         do {
-            let provider = OAuthProvider(providerID: .google)
-            provider.scopes = ["email", "profile"]
-            let result = try await Auth.auth().signIn(with: provider, uiDelegate: nil)
-            let profile = result.user
-            let email = (profile.email ?? "\(profile.uid)@google.skrbla")
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-                .lowercased()
-            let display = profile.displayName?.trimmingCharacters(in: .whitespacesAndNewlines)
-            let name = (display?.isEmpty == false)
-                ? display!
-                : (email.split(separator: "@").first.map(String.init) ?? "Uživatel")
-            setLoggedIn(true, user: LocalUser(name: name, email: email))
+            authError = try await flow()
+        } catch SignInError.cancelled {
+            return
+        } catch let error as ServerError {
+            authError = error.message
         } catch {
-            if Self.isGoogleCancellation(error) { return }
-            authError = Self.googleMessage(error)
+            authError = failure
         }
     }
 
     private struct AppleProfile: Codable {
         var name: String
-        var email: String
     }
 
-    private func appleProfile(for id: String) -> AppleProfile? {
-        guard let data = UserDefaults.standard.data(forKey: appleProfilesKey),
-              let map = try? JSONDecoder().decode([String: AppleProfile].self, from: data) else { return nil }
-        return map[id]
+    private var appleProfiles: [String: AppleProfile] {
+        UserDefaults.standard.data(forKey: appleProfilesKey)
+            .flatMap { try? JSONDecoder().decode([String: AppleProfile].self, from: $0) } ?? [:]
     }
 
-    private func saveAppleProfile(id: String, name: String, email: String) {
-        var map: [String: AppleProfile] = [:]
-        if let data = UserDefaults.standard.data(forKey: appleProfilesKey),
-           let stored = try? JSONDecoder().decode([String: AppleProfile].self, from: data) {
-            map = stored
-        }
-        map[id] = AppleProfile(name: name, email: email)
-        if let data = try? JSONEncoder().encode(map) {
+    private func savedAppleName(for id: String) -> (String, String) {
+        guard let name = appleProfiles[id]?.name, name != "Uživatel" else { return ("", "") }
+        let parts = name.split(separator: " ", maxSplits: 1).map(String.init)
+        return (parts.first ?? "", parts.count > 1 ? parts[1] : "")
+    }
+
+    private func saveAppleName(_ identity: AppleIdentity) {
+        var profiles = appleProfiles
+        let name = [identity.givenName, identity.familyName].filter { !$0.isEmpty }.joined(separator: " ")
+        profiles[identity.userID] = AppleProfile(name: name)
+        if let data = try? JSONEncoder().encode(profiles) {
             UserDefaults.standard.set(data, forKey: appleProfilesKey)
-        }
-    }
-
-    private static func isGoogleCancellation(_ error: Error) -> Bool {
-        let ns = error as NSError
-        guard ns.domain == AuthErrors.domain else { return false }
-        return AuthErrorCode(rawValue: ns.code) == .webContextCancelled
-    }
-
-    private static func googleMessage(_ error: Error) -> String {
-        let ns = error as NSError
-        guard ns.domain == AuthErrors.domain, let code = AuthErrorCode(rawValue: ns.code) else {
-            return "Přihlášení přes Google se nepovedlo. Zkus to znovu."
-        }
-        switch code {
-        case .networkError, .webNetworkRequestFailed:
-            return "Zkontroluj připojení a zkus to znovu."
-        case .operationNotAllowed:
-            return "Google přihlášení zatím není v projektu zapnuté."
-        case .webContextCancelled:
-            return ""
-        default:
-            return "Přihlášení přes Google se nepovedlo. Zkus to znovu."
         }
     }
 }
