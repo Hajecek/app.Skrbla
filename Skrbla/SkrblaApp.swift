@@ -25,6 +25,9 @@ struct SkrblaApp: App {
     /// Každé zamčení dostane novou obrazovku, aby nezdědila stav té rozplynuté.
     @State private var coverID = 0
     @State private var backgroundedAt: Date?
+    /// Aplikace už byla od posledního odemčení aktivní. Face ID ji nechá inactive ještě
+    /// chvíli po ověření a kryt by jinak problikl přes právě odemčený obsah.
+    @State private var wasActiveSinceUnlock = false
     /// Přidání vyžádané z ovládacího prvku nebo živé aktivity, čeká na odemčení.
     @State private var pendingAdd = false
     @Environment(\.scenePhase) private var scenePhase
@@ -40,7 +43,8 @@ struct SkrblaApp: App {
     /// Zakrývá se už při vytažení do přepínače aplikací, kdy je scéna teprve inactive.
     /// Zámek a úvod obsah kryjí samy a výzva Face ID nad nimi také přepíná na inactive.
     private var needsPrivacyCover: Bool {
-        scenePhase != .active && authState.isLoggedIn && hasCompletedOnboarding && !isLocked && !showsCover
+        guard authState.isLoggedIn, hasCompletedOnboarding, !isLocked, !showsCover else { return false }
+        return scenePhase == .background || (scenePhase == .inactive && wasActiveSinceUnlock)
     }
 
     private var preferredColorScheme: ColorScheme? {
@@ -73,6 +77,7 @@ struct SkrblaApp: App {
                         guard coverID == self.coverID else { return }
                         showsCover = true
                         launchFinished = true
+                        wasActiveSinceUnlock = UIApplication.shared.applicationState == .active
                         if authState.isLoggedIn { sessionUnlock.unlock() }
                     } onHidden: { [coverID] in
                         if coverID == self.coverID { showsCover = false }
@@ -133,6 +138,7 @@ struct SkrblaApp: App {
                     }
                     if newPhase == .active {
                         backgroundedAt = nil
+                        wasActiveSinceUnlock = true
                         FinanceSync.shared.syncSoon()
                     }
                 default:
