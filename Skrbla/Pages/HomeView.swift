@@ -41,9 +41,7 @@ struct HomeView: View {
                 detail: financeStore.monthlyBudget > 0
                     ? "Zbývá z \(money(financeStore.monthlyBudget))"
                     : "Rozpočet není nastavený",
-                systemImage: "building.columns.fill",
-                // Zbytek odtiká z celého rozpočtu dolů, u nedotčeného by se nic nehýbalo.
-                countsFrom: financeStore.thisMonthSpent > 0 ? financeStore.monthlyBudget : 0
+                systemImage: "building.columns.fill"
             ),
             HomePocket(
                 name: "Výdaje",
@@ -215,11 +213,10 @@ struct HomeView: View {
         VStack(spacing: 2) {
             Text("\(pocket.name) · CZK")
                 .font(.subheadline)
-            UnlockCounter(start: pocket.countsFrom, value: pocket.amount, order: 1) { amount in
-                balanceText(amount)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.5)
-            }
+            balanceText(pocket.amount)
+                .lineLimit(1)
+                .minimumScaleFactor(0.5)
+                .amountRevealsOnUnlock(1)
             Label(pocket.detail, systemImage: pocket.systemImage)
                 .font(.subheadline)
                 .labelIconToTitleSpacing(9)
@@ -553,8 +550,6 @@ private struct HomePocket {
     let amount: Double
     let detail: String
     let systemImage: String
-    /// Odkud se částka po odemčení dopočítává.
-    var countsFrom: Double = 0
 }
 
 // MARK: - Ilustrace karet

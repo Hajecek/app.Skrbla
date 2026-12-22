@@ -9,7 +9,7 @@ import SwiftUI
 struct ExpenseRowView: View {
     let expense: Expense
     var isAmountHidden = false
-    /// Pořadí, ve kterém se částka po odemčení dopočítá. Bez něj stojí hned.
+    /// Pořadí, ve kterém se číslice částky po odemčení vynoří. Bez něj stojí hned.
     var unlockOrder: Int?
 
     @Environment(\.colorScheme) private var colorScheme
@@ -76,17 +76,8 @@ struct ExpenseRowView: View {
         if isAmountHidden {
             Text("••••")
         } else if let unlockOrder {
-            // Místo drží konečná částka, ať se při počítání nepřelamuje název.
             Text(SkrblaTheme.formatSignedAmount(expense))
-                .hidden()
-                .overlay(alignment: .trailing) {
-                    UnlockCounter(value: expense.amount, order: unlockOrder) { value in
-                        // Haléře se ukážou až na konci, jinak by řádek poskakoval.
-                        Text(expense.kind.signedPrefix
-                            + SkrblaTheme.formatCurrency(value == expense.amount ? value : value.rounded()))
-                            .fixedSize()
-                    }
-                }
+                .amountRevealsOnUnlock(unlockOrder)
         } else {
             Text(SkrblaTheme.formatSignedAmount(expense))
         }

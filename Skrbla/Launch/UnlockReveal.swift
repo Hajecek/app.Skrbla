@@ -40,42 +40,70 @@ extension View {
     }
 }
 
-/// Částka, která se po odemčení dopočítá na svou hodnotu. Pozdější změny ukáže rovnou.
-struct UnlockCounter<Content: View>: View {
-    var start: Double = 0
-    let value: Double
+extension View {
+    /// Částka, jejíž číslice se po odemčení jedna po druhé vynoří. Hodnota je od začátku konečná,
+    /// nic se nepočítá: záporný zůstatek by jinak běžel přes nulu a výdaj by od ní odtikával.
+    func amountRevealsOnUnlock(_ order: Int) -> some View {
+        modifier(AmountUnlockReveal(order: order))
+    }
+}
+
+private struct AmountUnlockReveal: ViewModifier {
     let order: Int
-    @ViewBuilder let content: (Double) -> Content
 
     @Environment(\.sessionUnlocked) private var sessionUnlocked
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    var body: some View {
-        CountingContent(
-            progress: sessionUnlocked || reduceMotion ? 1 : 0,
-            start: start,
-            value: value,
-            content: content
-        )
-        .animation(
-            sessionUnlocked ? .easeOut(duration: 0.9).delay(0.1 + Double(order) * 0.07) : nil,
-            value: sessionUnlocked
-        )
+    func body(content: Content) -> some View {
+        content
+            .textRenderer(DigitRiseRenderer(progress: sessionUnlocked || reduceMotion ? 1 : 0))
+            .animation(
+                sessionUnlocked && !reduceMotion ? .linear(duration: 0.85).delay(0.12 + Double(order) * 0.07) : nil,
+                value: sessionUnlocked
+            )
     }
 }
 
-private struct CountingContent<Content: View>: View, Animatable {
+/// Znaky zleva doprava vyjedou zdola, zaostří se a měkce dosednou.
+private struct DigitRiseRenderer: TextRenderer, Animatable {
+    /// Čas celé animace; dosednutí si každý znak počítá sám.
     var progress: Double
-    let start: Double
-    let value: Double
-    let content: (Double) -> Content
+
+    /// Jakou část celkového času trvá příchod jednoho znaku.
+    private static let glyphShare = 0.6
 
     var animatableData: Double {
         get { progress }
         set { progress = newValue }
     }
 
-    var body: some View {
-        content(progress >= 1 ? value : start + (value - start) * progress)
+    /// Rozjeté a rozostřené znaky přesahují řádek, bez okraje by se ořízly.
+    var displayPadding: EdgeInsets { EdgeInsets(top: 16, leading: 12, bottom: 40, trailing: 12) }
+
+    func draw(layout: Text.Layout, in context: inout GraphicsContext) {
+        guard progress < 1 else {
+            for line in layout { context.draw(line) }
+            return
+        }
+
+        let glyphs = layout.flatMap { $0 }.flatMap { $0 }
+        let step = (1 - Self.glyphShare) / Double(max(glyphs.count - 1, 1))
+        for (index, glyph) in glyphs.enumerated() {
+            let time = min(max((progress - Double(index) * step) / Self.glyphShare, 0), 1)
+            guard time > 0 else { continue }
+
+            var copy = context
+            copy.opacity = min(time * 2.5, 1)
+            copy.addFilter(.blur(radius: 6 * pow(1 - time, 3)))
+            copy.translateBy(x: 0, y: glyph.typographicBounds.ascent * 0.7 * (1 - Self.settle(time)))
+            copy.draw(glyph, options: .disablesSubpixelQuantization)
+        }
+    }
+
+    /// Doběh s nepatrným přejetím cíle.
+    private static func settle(_ time: Double) -> Double {
+        let overshoot = 1.2
+        let rest = time - 1
+        return 1 + (overshoot + 1) * pow(rest, 3) + overshoot * pow(rest, 2)
     }
 }
