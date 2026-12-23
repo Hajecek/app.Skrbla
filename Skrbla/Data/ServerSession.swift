@@ -49,18 +49,13 @@ struct ServerUpload: Sendable {
 }
 
 enum ServerConfig {
-    /// V DEBUG jde adresu přepsat argumentem `-Skrbla.apiURL http://…`.
+    /// Telefon i simulátor používají ostrý server. V DEBUG jde adresu přepsat argumentem
+    /// `-Skrbla.apiURL http://localhost/skrbla/api/v1`.
     static var baseURL: URL {
         #if DEBUG
         if let custom = UserDefaults.standard.string(forKey: "Skrbla.apiURL"), let url = URL(string: custom) { return url }
-        #if targetEnvironment(simulator)
-        return URL(string: "http://localhost/skrbla/api/v1")!
-        #else
-        return URL(string: "https://skrbla.cz/api/v1")!
         #endif
-        #else
         return URL(string: "https://skrbla.cz/api/v1")!
-        #endif
     }
 
     /// Web Skrbly, API leží v jeho složce `api/v1`.

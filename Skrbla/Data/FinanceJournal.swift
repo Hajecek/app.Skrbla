@@ -68,22 +68,22 @@ struct ServerExpense: Decodable {
     var title: String
     var amount: Double
     var note: String
-    var category: String
+    /// U příjmu chybí, web je dělí jinak.
+    var category: String?
     var kind: String
     var at: Date
     var excluded: Bool
-    var hidden: Bool
-    var split: String?
 
     /// `local` je tentýž záznam v telefonu. Server drží čas na sekundy, přesnější z telefonu zůstane.
+    /// Skrytí z Domů, split a kategorii příjmu server nezná, platí ty z telefonu.
     func expense(local: Expense?) -> Expense {
         Expense(
             id: id, title: title, amount: amount, note: note,
-            category: ExpenseCategory(rawValue: category) ?? .other,
+            category: category.map { ExpenseCategory(rawValue: $0) ?? .other } ?? local?.category ?? .other,
             kind: kind == "income" ? .income : .expense,
             date: local.flatMap { abs($0.date.timeIntervalSince(at)) < 1 ? $0.date : nil } ?? at,
-            isExcludedFromAnalytics: excluded, isHiddenFromHome: hidden,
-            split: split.flatMap { try? JSONDecoder().decode(ExpenseSplit.self, from: Data($0.utf8)) }
+            isExcludedFromAnalytics: excluded, isHiddenFromHome: local?.isHiddenFromHome ?? false,
+            split: local?.split
         )
     }
 }
@@ -92,20 +92,20 @@ struct ServerSubscription: Decodable {
     var id: UUID
     var title: String
     var amount: Double
-    var note: String
     var category: String
     var cycle: String
     /// Den ve tvaru `2026-12-24`.
     var date: String
     var active: Bool
 
+    /// Poznámku server nezná, platí ta z telefonu.
     func item(local: SubscriptionItem?) -> SubscriptionItem? {
         guard let cycle = BillingCycle(serverValue: cycle), let day = FinanceDay.date(date) else { return nil }
         return SubscriptionItem(
             id: id, name: title, amount: amount, cycle: cycle,
             category: ExpenseCategory(rawValue: category) ?? .other,
             nextBillingDate: local.flatMap { FinanceDay.string($0.nextBillingDate) == date ? $0.nextBillingDate : nil } ?? day,
-            isActive: active, note: note
+            isActive: active, note: local?.note ?? ""
         )
     }
 }
@@ -149,23 +149,19 @@ extension BillingCycle {
 
 extension Expense {
     var serverFields: [String: Any] {
-        var fields: [String: Any] = [
+        [
             "title": title, "amount": amount, "note": note, "category": category.rawValue,
             "kind": kind == .income ? "income" : "expense",
             "date": FinanceDay.string(date), "at": date.formatted(.iso8601),
-            "excluded": isExcludedFromAnalytics, "hidden": isHiddenFromHome
+            "excluded": isExcludedFromAnalytics
         ]
-        if let split, let data = try? JSONEncoder().encode(split) {
-            fields["split"] = String(decoding: data, as: UTF8.self)
-        }
-        return fields
     }
 }
 
 extension SubscriptionItem {
     var serverFields: [String: Any] {
         [
-            "title": name, "amount": amount, "note": note, "category": category.rawValue,
+            "title": name, "amount": amount, "category": category.rawValue,
             "cycle": cycle.serverValue, "date": FinanceDay.string(nextBillingDate), "active": isActive
         ]
     }

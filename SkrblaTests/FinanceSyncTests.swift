@@ -53,9 +53,9 @@ final class FinanceSyncTests {
             var answer: [String: Any] = ["rejected": rejected]
             if body["more"] as? Bool != true {
                 answer["version"] = "v\(requests.count)"
-                answer["snapshot"] = [
-                    "expenses": Array(expenses.values), "subscriptions": Array(subscriptions.values), "budget": budget
-                ]
+                // Kategorii příjmu skutečný server nevrací.
+                let shown = expenses.values.map { $0["kind"] as? String == "income" ? $0.filter { $0.key != "category" } : $0 }
+                answer["snapshot"] = ["expenses": shown, "subscriptions": Array(subscriptions.values), "budget": budget]
             }
             // Stejná cesta jako u skutečné odpovědi.
             return try ServerSession.decode(FinanceSyncResponse.self, JSONSerialization.data(withJSONObject: answer))
@@ -81,23 +81,25 @@ final class FinanceSyncTests {
         lunch.isHiddenFromHome = true
         lunch.split = ExpenseSplit(id: "s", total: 379.8, shares: [SplitShare(person: person, amount: 189.9, state: .accepted)])
         first.addExpense(lunch)
-        first.addExpense(Expense(title: "Výplata", amount: 40_000, category: .other, kind: .income, isExcludedFromAnalytics: true))
+        let salary = Expense(title: "Výplata", amount: 40_000, category: .entertainment, kind: .income, isExcludedFromAnalytics: true)
+        first.addExpense(salary)
         first.addSubscription(SubscriptionItem(name: "Voda", amount: 900, cycle: .quarterly, category: .housing, isActive: false, note: "Záloha"))
         first.monthlyBudget = 20_000
         #expect(first.pendingCount == 4)
         await firstSync.sync()
         #expect(first.pendingCount == 0)
-        #expect(first.expenses.contains(lunch))
+        // Co server nezná (skrytí z Domů, split, kategorie příjmu, poznámka předplatného), v telefonu zůstane.
+        #expect(first.expenses.contains(lunch) && first.expenses.contains(salary))
+        #expect(first.subscriptions.first?.note == "Záloha")
 
         let (second, secondSync) = phone(server)
         await secondSync.sync()
         let copy = second.expenses.first { $0.id == lunch.id }
         #expect(copy?.title == lunch.title && copy?.amount == 189.9 && copy?.note == "S Petrem")
-        #expect(copy?.isHiddenFromHome == true && copy?.split == lunch.split)
+        #expect(copy?.category == .food && copy?.isHiddenFromHome == false && copy?.split == nil)
         #expect(abs((copy?.date ?? .distantPast).timeIntervalSince(lunch.date)) < 1)
         #expect(second.expenses.contains { $0.kind == .income && $0.isExcludedFromAnalytics })
         #expect(second.subscriptions.first?.cycle == .quarterly && second.subscriptions.first?.isActive == false)
-        #expect(second.subscriptions.first?.note == "Záloha")
         #expect(second.monthlyBudget == 20_000)
         // Přijatá data se neposílají zpátky.
         #expect(second.pendingCount == 0)
