@@ -14,6 +14,7 @@
 		07906B782E723CE500F865B6 /* SkrblaWidgetExtension.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 07906B622E723CE300F865B6 /* SkrblaWidgetExtension.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		07A1C0012F900001000CC7F6 /* VoiceGlowKit in Frameworks */ = {isa = PBXBuildFile; productRef = 07A1C0022F900001000CC7F6 /* VoiceGlowKit */; };
 		07A1C0042F900001000CC7F6 /* BorderBeamKit in Frameworks */ = {isa = PBXBuildFile; productRef = 07A1C0052F900001000CC7F6 /* BorderBeamKit */; };
+		07A1C0062F900001000CC7F6 /* DistortionWavesKit in Frameworks */ = {isa = PBXBuildFile; productRef = 07A1C0072F900001000CC7F6 /* DistortionWavesKit */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -140,6 +141,7 @@
 				0726DB0B2F530001000CC7F6 /* FirebaseAuth in Frameworks */,
 				07A1C0012F900001000CC7F6 /* VoiceGlowKit in Frameworks */,
 				07A1C0042F900001000CC7F6 /* BorderBeamKit in Frameworks */,
+				07A1C0062F900001000CC7F6 /* DistortionWavesKit in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -227,6 +229,7 @@
 				0726DB0C2F530001000CC7F6 /* FirebaseAuth */,
 				07A1C0022F900001000CC7F6 /* VoiceGlowKit */,
 				07A1C0052F900001000CC7F6 /* BorderBeamKit */,
+				07A1C0072F900001000CC7F6 /* DistortionWavesKit */,
 			);
 			productName = Skrbla;
 			productReference = 071DF5492E5D9D0D00927A7B /* Skrbla.app */;
@@ -847,6 +850,11 @@
 			isa = XCSwiftPackageProductDependency;
 			package = 07A1C0032F900001000CC7F6 /* XCRemoteSwiftPackageReference "Libraries" */;
 			productName = BorderBeamKit;
+		};
+		07A1C0072F900001000CC7F6 /* DistortionWavesKit */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 07A1C0032F900001000CC7F6 /* XCRemoteSwiftPackageReference "Libraries" */;
+			productName = DistortionWavesKit;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

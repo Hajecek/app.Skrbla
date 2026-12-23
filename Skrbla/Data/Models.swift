@@ -19,6 +19,12 @@ enum ExpenseCategory: String, Codable, CaseIterable, Identifiable {
 
     var id: String { rawValue }
 
+    /// Název transakce z formuláře; prázdný nahradí název kategorie.
+    func title(from input: String) -> String {
+        let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? rawValue : trimmed
+    }
+
     var systemImage: String {
         switch self {
         case .food: return "fork.knife"

@@ -6,7 +6,8 @@
 import SwiftUI
 
 struct ManualExpenseFlowView: View {
-    let kind: ExpenseKind
+    /// Typ z tlačítka; v detailech jde přepnout.
+    @State var kind: ExpenseKind
     /// Tmavý režim platí pro celé okno aplikace, zapnout se smí, až když pod přidáním není nic vidět.
     let isSettled: Bool
     @Binding var isPresented: Bool
@@ -25,65 +26,73 @@ struct ManualExpenseFlowView: View {
     }
 
     var body: some View {
-        Group {
+        ZStack {
+            // Při prolnutí kroků nesmí prosvítat domovská obrazovka.
+            Color.black.ignoresSafeArea()
+
             switch step {
             case .amount:
                 ManualAddView(
                     kind: kind,
+                    initialAmount: amount,
                     onContinue: { value in
                         amount = value
-                        withAnimation(.easeInOut(duration: 0.25)) {
-                            step = .details
-                        }
+                        show(.details)
                     },
                     onClose: { isPresented = false }
                 )
-                .environment(\.colorScheme, .dark)
-                .preferredColorScheme(isSettled ? .dark : nil)
 
             case .details:
-                NavigationStack {
-                    Form {
-                        Section("Částka") {
-                            Text(SkrblaTheme.formatCurrency(NSDecimalNumber(decimal: amount).doubleValue))
-                                .font(.title2.weight(.bold))
-                                .foregroundStyle(SkrblaTheme.primary)
-                            Button("Upravit částku") {
-                                withAnimation { step = .amount }
-                            }
-                        }
-
-                        Section("Detaily") {
-                            TextField("Název", text: $title)
-                            TextField("Poznámka", text: $note)
-                            Picker("Kategorie", selection: $category) {
-                                ForEach(ExpenseCategory.allCases) { item in
-                                    Label(item.rawValue, systemImage: item.systemImage).tag(item)
-                                }
-                            }
-                            DatePicker("Datum", selection: $date, displayedComponents: [.date, .hourAndMinute])
-                        }
-                    }
-                    .navigationTitle(kind.newEntryTitle)
-                    .navigationBarTitleDisplayMode(.inline)
-                    .toolbar {
-                        ToolbarItem(placement: .cancellationAction) {
-                            Button("Zrušit") { isPresented = false }
-                        }
-                        ToolbarItem(placement: .confirmationAction) {
-                            Button("Uložit") { save() }
-                                .disabled(title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || amount <= 0)
-                                .fontWeight(.semibold)
-                        }
-                    }
-                }
+                details
             }
+        }
+        // Oba kroky jsou tmavé, aby se displej mezi nimi nerozsvítil.
+        .environment(\.colorScheme, .dark)
+        .preferredColorScheme(isSettled ? .dark : nil)
+    }
+
+    private var details: some View {
+        ExpenseForm(
+            kind: $kind,
+            title: $title,
+            note: $note,
+            category: $category,
+            date: $date,
+            saveTitle: kind == .income ? "Uložit příjem" : "Uložit výdaj",
+            savedMessage: kind == .income ? "Příjem je zapsaný" : "Výdaj je zapsaný",
+            canSave: amount > 0,
+            onSave: save,
+            onClose: { isPresented = false }
+        ) {
+            Button { show(.amount) } label: {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text("\(Text(amountParts.whole).font(ExpenseAmountStyle.large))\(Text(amountParts.fraction + "\u{00A0}Kč").font(ExpenseAmountStyle.small))")
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.5)
+                    Image(systemName: "pencil")
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(SkrblaPressStyle())
+            .accessibilityLabel("Upravit částku, \(amountParts.whole)\(amountParts.fraction) Kč")
         }
     }
 
-    private func save() {
+    /// Haléře jen tehdy, když nějaké jsou.
+    private var amountParts: (whole: String, fraction: String) {
+        let parts = SkrblaTheme.splitAmount(NSDecimalNumber(decimal: amount).doubleValue)
+        return (parts.whole, parts.fraction == ",00" ? "" : parts.fraction)
+    }
+
+    private func show(_ step: Step) {
+        withAnimation(.easeInOut(duration: 0.25)) { self.step = step }
+    }
+
+    private func save() -> Expense? {
         let expense = Expense(
-            title: title.trimmingCharacters(in: .whitespacesAndNewlines),
+            title: category.title(from: title),
             amount: NSDecimalNumber(decimal: amount).doubleValue,
             note: note.trimmingCharacters(in: .whitespacesAndNewlines),
             category: category,
@@ -91,7 +100,6 @@ struct ManualExpenseFlowView: View {
             date: date
         )
         financeStore.addExpense(expense)
-        UINotificationFeedbackGenerator().notificationOccurred(.success)
-        isPresented = false
+        return expense
     }
 }

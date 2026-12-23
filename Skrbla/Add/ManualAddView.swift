@@ -16,12 +16,38 @@ struct ManualAddView: View {
     @State private var fractionalCursor: Int? = nil // 0..2 when after separator, nil otherwise
     @State private var amountIntrinsicSize: CGSize = .zero
     @State private var amountContainerWidth: CGFloat = 0
-    var onContinue: (Decimal) -> Void = { _ in }
-    var onClose: () -> Void = {}
+    let onContinue: (Decimal) -> Void
+    let onClose: () -> Void
 
     private let currencySymbol: String = "Kč"
     private let maxFractionDigits = 2
     private let continueTopSpacing: CGFloat = 72
+
+    /// `initialAmount` je částka zadaná dřív, když se uživatel vrací z detailů.
+    init(
+        kind: ExpenseKind,
+        initialAmount: Decimal = 0,
+        onContinue: @escaping (Decimal) -> Void = { _ in },
+        onClose: @escaping () -> Void = {}
+    ) {
+        self.kind = kind
+        self.onContinue = onContinue
+        self.onClose = onClose
+
+        guard initialAmount > 0 else { return }
+        let input = Self.input(for: initialAmount, separator: Locale.current.decimalSeparator ?? ",")
+        _rawInput = State(initialValue: input.text)
+        _fractionalCursor = State(initialValue: input.cursor)
+    }
+
+    /// Částka tak, jak by ji uživatel naťukal, a pozice za posledním haléřem.
+    static func input(for amount: Decimal, separator: String) -> (text: String, cursor: Int?) {
+        let parts = NSDecimalNumber(decimal: amount).description(withLocale: Locale(identifier: "en_US_POSIX")).split(separator: ".")
+        let whole = parts.first.map(String.init) ?? "0"
+        guard parts.count > 1 else { return (whole, nil) }
+        let fraction = String(parts[1].prefix(2)).padding(toLength: 2, withPad: "0", startingAt: 0)
+        return (whole + separator + fraction, 2)
+    }
 
     private var decimalSeparator: String { Locale.current.decimalSeparator ?? "," }
 

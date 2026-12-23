@@ -548,6 +548,6 @@ private struct PanelCard: ViewModifier {
     }
 }
 
-private extension View {
+extension View {
     func panelCard() -> some View { modifier(PanelCard()) }
 }

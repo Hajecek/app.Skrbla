@@ -11,11 +11,7 @@ struct ExpenseEditView: View {
     @Environment(\.dismiss) private var dismiss
     @State var expense: Expense
     @State private var amountText = ""
-
-    private var canSave: Bool {
-        let titleOK = !expense.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        return titleOK && parsedAmount != nil
-    }
+    @FocusState private var isAmountFocused: Bool
 
     private var parsedAmount: Double? {
         let normalized = amountText
@@ -27,67 +23,51 @@ struct ExpenseEditView: View {
     }
 
     var body: some View {
-        NavigationStack {
-            Form {
-                Section {
-                    Picker("Typ", selection: $expense.kind) {
-                        ForEach(ExpenseKind.allCases) { kind in
-                            Text(kind.rawValue).tag(kind)
-                        }
-                    }
-                    .pickerStyle(.segmented)
-
-                    TextField("Částka", text: $amountText)
-                        .keyboardType(.decimalPad)
-                        .font(.title2.weight(.bold))
-                } header: {
-                    Text("Částka")
-                } footer: {
-                    Text(expense.kind == .income ? "Příjem navyšuje zůstatek." : "Výdaj se odečítá z rozpočtu.")
-                }
-
-                Section("Detaily") {
-                    TextField("Název", text: $expense.title)
-                    TextField("Poznámka", text: $expense.note)
-                    Picker("Kategorie", selection: $expense.category) {
-                        ForEach(ExpenseCategory.allCases) { item in
-                            Text(item.rawValue).tag(item)
-                        }
-                    }
-                    DatePicker("Datum", selection: $expense.date)
-                }
-            }
-            .scrollDismissesKeyboard(.interactively)
-            .navigationTitle("Upravit")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Zavřít", systemImage: "xmark") { dismiss() }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Uložit", systemImage: "checkmark", action: save)
-                        .disabled(!canSave)
-                }
+        ExpenseForm(
+            kind: $expense.kind,
+            title: $expense.title,
+            note: $expense.note,
+            category: $expense.category,
+            date: $expense.date,
+            saveTitle: "Uložit změny",
+            savedMessage: "Změny jsou uložené",
+            canSave: parsedAmount != nil,
+            onSave: save,
+            onClose: { dismiss() }
+        ) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                TextField("Částka", text: $amountText, prompt: Text("0"))
+                    .keyboardType(.decimalPad)
+                    .focused($isAmountFocused)
+                    .font(amountText.count > 7 ? .system(size: 40, weight: .bold) : ExpenseAmountStyle.large)
+                    .fixedSize()
+                Text("Kč")
+                    .font(ExpenseAmountStyle.small)
+                    .accessibilityHidden(true)
             }
         }
-        .onAppear { amountText = formatAmountForEditing(expense.amount) }
+        .onAppear { amountText = formatAmount(expense.amount, grouped: true) }
+        .onChange(of: isAmountFocused) {
+            // Mezery mezi tisíci by při psaní překážely.
+            if let amount = parsedAmount { amountText = formatAmount(amount, grouped: !isAmountFocused) }
+        }
     }
 
-    private func save() {
-        guard let amount = parsedAmount else { return }
+    private func save() -> Expense? {
+        guard let amount = parsedAmount else { return nil }
+        isAmountFocused = false
         expense.amount = amount
-        expense.title = expense.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        expense.title = expense.category.title(from: expense.title)
         expense.note = expense.note.trimmingCharacters(in: .whitespacesAndNewlines)
         // Během úprav mohl někdo potvrdit svůj podíl.
         expense.split = financeStore.expenses.first { $0.id == expense.id }?.split
         financeStore.updateExpense(expense)
-        dismiss()
+        return expense
     }
 
-    private func formatAmountForEditing(_ value: Double) -> String {
-        if value.truncatingRemainder(dividingBy: 1) == 0 {
-            return String(format: "%.0f", value)
-        }
-        return String(format: "%.2f", value).replacingOccurrences(of: ".", with: ",")
+    private func formatAmount(_ value: Double, grouped: Bool) -> String {
+        let parts = SkrblaTheme.splitAmount(value)
+        let text = parts.whole + (parts.fraction == ",00" ? "" : parts.fraction)
+        return grouped ? text : text.replacingOccurrences(of: "\u{00A0}", with: "")
     }
 }
