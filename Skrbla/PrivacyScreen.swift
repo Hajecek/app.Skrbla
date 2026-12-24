@@ -54,32 +54,6 @@ struct PrivacyScreen: View {
     }
 }
 
-/// Plyšové tělo z Bot/ikona/maskot.png bez obličeje. Obličej se kreslí v bodech
-/// plátna 1024 × 1024, počátek má mezi očima.
-private struct PlushMascot<Face: View>: View {
-    let size: CGFloat
-    var hue = Angle.zero
-    @ViewBuilder let face: Face
-
-    private let canvas: CGFloat = 1024
-
-    var body: some View {
-        Image("MascotBlank")
-            .resizable()
-            .hueRotation(hue)
-            .frame(width: size, height: size)
-            .overlay {
-                ZStack { face }
-                    // Obličej na původním obrázku je mírně nakloněný a mimo střed.
-                    .rotationEffect(.degrees(-5.6))
-                    .offset(x: -17, y: -35)
-                    .frame(width: canvas, height: canvas)
-                    .scaleEffect(size / canvas)
-                    .frame(width: size, height: size)
-            }
-    }
-}
-
 /// Zlodějíček s maskou přes oči a pruhovaným kulichem.
 private struct ThiefMascot: View {
     let size: CGFloat
@@ -267,7 +241,7 @@ private struct Coil: Shape {
     }
 }
 
-private struct ShieldShape: Shape {
+struct ShieldShape: Shape {
     func path(in rect: CGRect) -> Path {
         Path { path in
             path.move(to: CGPoint(x: rect.midX, y: rect.minY))

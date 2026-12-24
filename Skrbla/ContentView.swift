@@ -9,12 +9,9 @@ struct ContentView: View {
     @EnvironmentObject private var authState: AuthState
 
     var body: some View {
-        Group {
-            if authState.isLoggedIn {
-                TabMenuView()
-            } else {
-                LoginView()
-            }
+        // Bez účtu ukazuje SkrblaApp uvítací obrazovku, tady jen dobíhá odhlášení.
+        if authState.isLoggedIn {
+            TabMenuView()
         }
     }
 }

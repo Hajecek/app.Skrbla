@@ -25,7 +25,8 @@ struct LaunchView: View {
     let onHidden: () -> Void
 
     /// Velikost musí sedět s obrázkem SplashMascot, systém ho ukazuje uprostřed.
-    private static let mascotSize: CGFloat = 140
+    /// Uvítací obrazovka na něj na stejném místě navazuje.
+    static let mascotSize: CGFloat = 140
     /// O kolik je avatar nad středem obrazovky, kde stojí uvítání.
     private static let avatarLift: CGFloat = 96
     private static let avatarSize: CGFloat = 84

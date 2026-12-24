@@ -24,6 +24,8 @@ struct SkrblaApp: App {
     @State private var showsCover = true
     /// Každé zamčení dostane novou obrazovku, aby nezdědila stav té rozplynuté.
     @State private var coverID = 0
+    /// Uvítací obrazovka zůstává i po přihlášení, dokud se maskoti nedoradují.
+    @State private var showsWelcome = false
     @State private var backgroundedAt: Date?
     /// Aplikace už byla od posledního odemčení aktivní. Face ID ji nechá inactive ještě
     /// chvíli po ověření a kryt by jinak problikl přes právě odemčený obsah.
@@ -59,8 +61,9 @@ struct SkrblaApp: App {
         WindowGroup {
             ZStack {
                 // Obsah se chystá už pod úvodní obrazovkou, ať je po odemčení hned hotový.
-                if !authState.isLoggedIn {
-                    LoginView()
+                // Po přihlášení ale až po oslavě na uvítací obrazovce, stavba obsahu by ji zasekla.
+                if !authState.isLoggedIn || showsWelcome {
+                    Color.clear
                 } else if !hasCompletedOnboarding {
                     OnboardingView(onFinish: {
                         hasCompletedOnboarding = true
@@ -69,6 +72,13 @@ struct SkrblaApp: App {
                 } else {
                     ContentView()
                         .id(authState.accountSwitches)
+                }
+
+                if !authState.isLoggedIn || showsWelcome {
+                    WelcomeView { showsWelcome = false }
+                        .onAppear { showsWelcome = true }
+                        .transition(.opacity.animation(.easeInOut(duration: 0.4)))
+                        .zIndex(2)
                 }
 
                 if isLocked || showsCover {

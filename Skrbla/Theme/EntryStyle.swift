@@ -130,6 +130,8 @@ struct SkrblaPasswordField: View {
     let title: String
     @Binding var text: String
     var isNew = false
+    /// Heslo je zrovna vidět jako text.
+    var onReveal: (Bool) -> Void = { _ in }
     @State private var reveal = false
 
     var body: some View {
@@ -147,6 +149,7 @@ struct SkrblaPasswordField: View {
             .autocorrectionDisabled()
             Button {
                 reveal.toggle()
+                onReveal(reveal)
             } label: {
                 Image(systemName: reveal ? "eye.slash" : "eye")
                     .frame(width: 44, height: 44)
