@@ -2,7 +2,7 @@
 //  HungryHole.swift
 //  Skrbla
 //
-//  Hladová díra ze startu, tunel času přes celou obrazovku a barevné stopy za maskoty.
+//  Hladová díra, tunel času přes celou obrazovku a barevné stopy za maskoty.
 //
 
 import SwiftUI
@@ -14,10 +14,13 @@ enum WelcomeWarmUp {
     private static let version: String = {
         let info = Bundle.main.infoDictionary
         let app = ["CFBundleShortVersionString", "CFBundleVersion"].map { info?[$0] as? String ?? "" }
-        return (app + [ProcessInfo.processInfo.operatingSystemVersionString]).joined(separator: " ")
+        // Stejné číslo verze může mít víc sestavení, pozná se podle data souboru.
+        let built = try? Bundle.main.executableURL?.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+        return (app + [ProcessInfo.processInfo.operatingSystemVersionString, built.map { "\(Int($0.timeIntervalSince1970))" } ?? ""])
+            .joined(separator: " ")
     }()
 
-    /// První spuštění téhle verze, scéna se za úvodem nakreslí nanečisto.
+    /// První spuštění tohohle sestavení, scéna se za úvodem nakreslí nanečisto.
     static let isNeeded = UserDefaults.standard.string(forKey: doneKey) != version
 
     static func run() async {
@@ -26,8 +29,7 @@ enum WelcomeWarmUp {
         let effects: [(Shader, Shader.UsageType)] = [
             (ShaderLibrary.hungryHole(area, zero, zero, zero, zero), .colorEffect),
             (ShaderLibrary.holePull(.float2(0, 0), zero, zero, zero), .layerEffect),
-            (ShaderLibrary.timeTunnel(area, .float2(0, 0), zero, zero, zero), .colorEffect),
-            (ShaderLibrary.timeVortex(area, zero, zero, zero), .colorEffect)
+            (ShaderLibrary.timeTunnel(area, .float2(0, 0), zero, zero, zero), .colorEffect)
         ]
         // Když se příprava nepovede, efekt se přeloží při použití.
         for (shader, use) in effects { try? await shader.compile(as: use) }

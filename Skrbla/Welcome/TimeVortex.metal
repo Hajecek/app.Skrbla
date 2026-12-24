@@ -2,7 +2,7 @@
 //  TimeVortex.metal
 //  Skrbla
 //
-//  Vír uvnitř stroje času, hladová díra ze startu a tunel, kterým se letí na přihlášení.
+//  Hladová díra, která maskota sežere a zase vyprskne, a tunel času, kterým se letí na přihlášení.
 //
 
 #include <metal_stdlib>
@@ -58,17 +58,6 @@ static float3 vortexColor(float2 uv, float time, float spin, float energy) {
     float star = step(0.986, vortexHash(floor(float2(twist * 60.0, depth * 14.0 - time * 5.0))));
     rgb += star * smoothstep(0.1, 0.5, radius) * 0.8;
     return rgb;
-}
-
-[[ stitchable ]] half4 timeVortex(float2 position, half4 color, float4 bounds,
-                                  float time, float spin, float energy) {
-    float2 uv = (position - bounds.xy) / max(bounds.zw, 1.0) * 2.0 - 1.0;
-    float radius = length(uv);
-    if (radius >= 1.0) { return half4(0.0h); }
-    float3 rgb = vortexColor(uv, time, spin, energy);
-    // Okraj padá do stínu obruče.
-    rgb *= 1.0 - 0.75 * smoothstep(0.72, 1.0, radius);
-    return half4(half3(saturate(rgb)), 1.0h) * color.a;
 }
 
 // MARK: - Díra

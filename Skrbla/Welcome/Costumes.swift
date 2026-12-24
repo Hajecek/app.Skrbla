@@ -2,7 +2,7 @@
 //  Costumes.swift
 //  Skrbla
 //
-//  Maskot ze startu a dva maskoti ze stroje času: rytíř a maskot z budoucnosti. Tělo je
+//  Maskot ze startu a dva maskoti z tunelu času: rytíř a maskot z budoucnosti. Tělo je
 //  společný plyš, obličeje a kostýmy se kreslí v bodech plátna 1024 × 1024 s počátkem mezi očima.
 //
 
@@ -11,6 +11,8 @@ import SwiftUI
 /// Co se maskotovi zrovna honí hlavou.
 enum Feeling: Equatable {
     case calm, straining, shocked, puzzled, happy, beaten
+    /// Odhodlaný do boje.
+    case fierce
 }
 
 /// Vše, co se na maskotovi hýbe.
@@ -22,6 +24,12 @@ struct CostumePose: Equatable {
     var isCovered = false
     /// Oči zavřené mrknutím.
     var isBlinking = false
+    /// 1 když drží zbraň v ruce, mezi tím se tasí.
+    var armed = 0.0
+    /// Náklon čepele ve stupních, 0 míří vzhůru a kladný úhel na soupeře.
+    var blade = 26.0
+    /// 1 když se kryje štítem.
+    var guarding = 0.0
     /// Čas pro vlání, blikání a svícení.
     var time: Double = 0
 }
@@ -74,7 +82,7 @@ struct KnightMascot: View {
         ZStack {
             PlushCanvas(size: size) {
                 KnightPlume(sway: sin(pose.time * 2.6))
-                KnightSword()
+                if pose.armed < 0.5 { KnightSword() }
             }
             PlushMascot(size: size) {
                 KnightTabard()
@@ -85,7 +93,13 @@ struct KnightMascot: View {
                 .offset(x: 6 + pose.look.x * 8, y: pose.look.y * 8)
                 KnightHelmet()
                 KnightVisor(isDown: pose.isCovered)
-                KnightShield()
+                KnightShield(raised: pose.guarding).zIndex(pose.guarding > 0.3 ? 1 : 0)
+                if pose.armed > 0 {
+                    HeldSword()
+                        .scaleEffect(min(1, pose.armed * 1.2))
+                        .rotationEffect(.degrees(pose.blade + 5.6))
+                        .offset(x: 452, y: 36)
+                }
                 KnightGauntlet()
             }
         }
@@ -306,6 +320,36 @@ private struct KnightSword: View {
     }
 }
 
+/// Tasený meč, počátek má v rukojeti.
+private struct HeldSword: View {
+    var body: some View {
+        ZStack {
+            SwordBlade()
+                .fill(Steel.plate)
+                .stroke(ink, style: StrokeStyle(lineWidth: 13, lineJoin: .round))
+                .frame(width: 78, height: 520)
+                .overlay { Capsule().fill(.white.opacity(0.75)).frame(width: 12, height: 380).offset(x: -10, y: 20) }
+                .offset(y: -350)
+            Capsule().fill(Color(hex: 0x8A4B22)).stroke(ink, lineWidth: 12).frame(width: 48, height: 170)
+            Capsule().fill(Steel.gold).stroke(ink, lineWidth: 12).frame(width: 230, height: 52).offset(y: -92)
+            Circle().fill(Steel.gold).stroke(ink, lineWidth: 12).frame(width: 76, height: 76).offset(y: 96)
+        }
+    }
+}
+
+private struct SwordBlade: Shape {
+    func path(in rect: CGRect) -> Path {
+        Path { path in
+            path.move(to: CGPoint(x: rect.minX, y: rect.maxY))
+            path.addLine(to: CGPoint(x: rect.minX + 4, y: rect.minY + 70))
+            path.addLine(to: CGPoint(x: rect.midX, y: rect.minY))
+            path.addLine(to: CGPoint(x: rect.maxX - 4, y: rect.minY + 70))
+            path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY))
+            path.closeSubpath()
+        }
+    }
+}
+
 /// Červený varkoč přes spodek těla, ořízne se podle plyše.
 private struct KnightTabard: View {
     var body: some View {
@@ -362,6 +406,9 @@ private struct BodyMask: View {
 }
 
 private struct KnightShield: View {
+    /// 0 visí na boku, 1 ho drží před sebou.
+    let raised: Double
+
     var body: some View {
         ShieldShape()
             .fill(Steel.gold)
@@ -381,8 +428,9 @@ private struct KnightShield: View {
             }
             .overlay { ShieldShape().stroke(ink, style: StrokeStyle(lineWidth: 13, lineJoin: .round)) }
             .frame(width: 270, height: 320)
-            .rotationEffect(.degrees(-8))
-            .offset(x: -372, y: 130)
+            .scaleEffect(1 + 0.45 * raised)
+            .rotationEffect(.degrees(-8 + 16 * raised))
+            .offset(x: -372 + 760 * raised, y: 130 - 100 * raised)
     }
 }
 
@@ -423,7 +471,13 @@ struct FutureMascot: View {
                 .offset(x: -14 + pose.look.x * 10, y: 6)
             FutureHeadset(time: pose.time)
             FutureVisor(pose: pose)
+            if pose.armed > 0 {
+                LightBlade(length: pose.armed)
+                    .rotationEffect(.degrees(5.6 - pose.blade))
+                    .offset(x: -430, y: 36)
+            }
             FutureGlove()
+            if pose.guarding > 0 { EnergyDome(strength: pose.guarding, time: pose.time) }
         }
         .frame(width: size, height: size)
     }
@@ -440,6 +494,67 @@ private enum Neon {
         ],
         startPoint: .topLeading, endPoint: .bottomTrailing
     )
+}
+
+/// Světelný meč, čepel z rukojeti vyjede podle `length`.
+private struct LightBlade: View {
+    let length: Double
+
+    var body: some View {
+        let reach = 560 * min(1, length)
+        ZStack {
+            Capsule().fill(Neon.magenta.opacity(0.35)).frame(width: 112, height: reach + 40).offset(y: -92 - reach / 2)
+            Capsule().fill(Neon.magenta).stroke(ink.opacity(0.55), lineWidth: 8).frame(width: 66, height: reach).offset(y: -92 - reach / 2)
+            Capsule().fill(.white).frame(width: 26, height: max(0, reach - 34)).offset(y: -92 - reach / 2)
+            RoundedRectangle(cornerRadius: 18).fill(Color(hex: 0x3B3566)).stroke(ink, lineWidth: 12).frame(width: 62, height: 200)
+            Capsule().fill(Neon.cyan).frame(width: 22, height: 60).offset(y: 58)
+            RoundedRectangle(cornerRadius: 12).fill(Neon.shell).stroke(ink, lineWidth: 11).frame(width: 96, height: 44).offset(y: -92)
+        }
+    }
+}
+
+/// Silové pole ze šestiúhelníků.
+private struct EnergyDome: View {
+    let strength: Double
+    let time: Double
+
+    var body: some View {
+        ZStack {
+            Circle().fill(RadialGradient(
+                colors: [.clear, Neon.cyan.opacity(0.12), Neon.cyan.opacity(0.5)], center: .center, startRadius: 240, endRadius: 600
+            ))
+            HexGrid()
+                .stroke(Neon.cyan.opacity(0.55 + 0.25 * sin(time * 17)), lineWidth: 9)
+                .mask { RadialGradient(colors: [.clear, .white], center: .center, startRadius: 330, endRadius: 600).clipShape(Circle()) }
+            Circle().stroke(ink.opacity(0.7), lineWidth: 40)
+            Circle().stroke(Neon.cyan, lineWidth: 24)
+            Circle().trim(from: 0.52, to: 0.66).stroke(.white, style: StrokeStyle(lineWidth: 18, lineCap: .round)).padding(44)
+        }
+        .frame(width: 1180, height: 1180)
+        .scaleEffect(0.7 + 0.3 * strength)
+        .opacity(strength)
+        .offset(x: 0, y: 40)
+    }
+}
+
+private struct HexGrid: Shape {
+    func path(in rect: CGRect) -> Path {
+        let side: CGFloat = 92, width = side * sqrt(3)
+        return Path { path in
+            for row in 0...Int(rect.height / side / 1.5) + 1 {
+                for column in 0...Int(rect.width / width) + 1 {
+                    let center = CGPoint(
+                        x: rect.minX + CGFloat(column) * width + (row.isMultiple(of: 2) ? 0 : width / 2), y: rect.minY + CGFloat(row) * side * 1.5
+                    )
+                    // Stačí tři strany, zbytek dokreslí sousedé.
+                    path.addLines((0...3).map { corner in
+                        let angle = CGFloat(corner) * .pi / 3 + .pi / 6
+                        return CGPoint(x: center.x + cos(angle) * side, y: center.y + sin(angle) * side)
+                    })
+                }
+            }
+        }
+    }
 }
 
 private struct FutureVisor: View {
@@ -548,6 +663,8 @@ private struct LedEyes: View {
                 Chevron(pointsRight: side < 0).stroke(style: line).frame(width: 74, height: 88)
             case .happy:
                 Arc().stroke(style: line).frame(width: 104, height: 54)
+            case .fierce:
+                Glare(slopesRight: side < 0).frame(width: 92, height: 108)
             case .beaten:
                 ZStack {
                     Capsule().frame(width: 28, height: 124).rotationEffect(.degrees(45))
@@ -720,6 +837,10 @@ private struct MascotEyes: View {
                 Chevron(pointsRight: side < 0).stroke(style: line).frame(width: 78, height: 90)
             case .happy:
                 Arc().stroke(style: line).frame(width: 106, height: 56)
+            case .fierce:
+                Glare(slopesRight: side < 0)
+                    .frame(width: 104, height: 126)
+                    .overlay(alignment: .center) { Circle().fill(.white.opacity(0.9)).frame(width: 28, height: 28).offset(x: -14, y: 4) }
             case .beaten:
                 ZStack {
                     Capsule().frame(width: 28, height: 126).rotationEffect(.degrees(45))
@@ -762,7 +883,7 @@ private struct MascotMouth: View {
                     .overlay { Ellipse().fill(Color(hex: 0xFF6F7D)).frame(width: 110, height: 80).offset(y: 52) }
                     .clipShape(OpenSmile())
                     .frame(width: 210, height: 124)
-            case .straining:
+            case .straining, .fierce:
                 // Zaťaté zuby.
                 RoundedRectangle(cornerRadius: 30)
                     .fill(.white)
@@ -825,6 +946,25 @@ private struct Chevron: Shape {
     }
 }
 
+/// Oko s víčkem šikmo dolů ke kořeni nosu.
+private struct Glare: Shape {
+    let slopesRight: Bool
+
+    func path(in rect: CGRect) -> Path {
+        let high = rect.minY, low = rect.minY + rect.height * 0.42
+        let round = rect.width / 2
+        return Path { path in
+            path.move(to: CGPoint(x: rect.minX, y: slopesRight ? high : low))
+            path.addLine(to: CGPoint(x: rect.maxX, y: slopesRight ? low : high))
+            path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY - round))
+            path.addArc(
+                center: CGPoint(x: rect.midX, y: rect.maxY - round), radius: round, startAngle: .zero, endAngle: .degrees(180), clockwise: false
+            )
+            path.closeSubpath()
+        }
+    }
+}
+
 private struct Wiggle: Shape {
     func path(in rect: CGRect) -> Path {
         Path { path in
@@ -860,10 +1000,10 @@ struct CoinFace: View {
 
 #Preview {
     VStack {
-        ForEach([Feeling.calm, .straining, .shocked, .puzzled], id: \.self) { feeling in
+        ForEach([Feeling.calm, .fierce, .shocked, .puzzled], id: \.self) { feeling in
             HStack {
-                KnightMascot(size: 170, pose: CostumePose(feeling: feeling))
-                FutureMascot(size: 170, pose: CostumePose(feeling: feeling))
+                KnightMascot(size: 170, pose: CostumePose(feeling: feeling, armed: feeling == .fierce ? 1 : 0))
+                FutureMascot(size: 170, pose: CostumePose(feeling: feeling, armed: feeling == .fierce ? 1 : 0))
             }
         }
     }

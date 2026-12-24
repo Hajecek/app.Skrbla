@@ -2,8 +2,8 @@
 //  WelcomeView.swift
 //  Skrbla
 //
-//  První obrazovka bez účtu: nahoře scéna se strojem času, dole přihlášení. Po startu aplikace
-//  přebírá maskota z úvodní obrazovky, přihlášení vyjede, až ho díra sežere.
+//  První obrazovka bez účtu: nahoře scéna s maskoty ze dvou dob, dole přihlášení. Po startu
+//  aplikace přebírá maskota z úvodní obrazovky, přihlášení vyjede, až ho díra protáhne tunelem.
 //
 
 import SwiftUI
@@ -73,7 +73,7 @@ struct WelcomeView: View {
         .task(id: launchCoverShown) {
             // Kdyby se scéna z nějakého důvodu zasekla, přihlásit se jde i tak.
             guard !launchCoverShown else { return }
-            try? await Task.sleep(for: .seconds(6))
+            try? await Task.sleep(for: .seconds(9))
             if !Task.isCancelled { showsPanel = true }
         }
         .task(id: authState.isLoggedIn) {

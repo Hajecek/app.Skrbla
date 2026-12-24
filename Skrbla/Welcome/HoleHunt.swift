@@ -3,8 +3,8 @@
 //  Skrbla
 //
 //  Úvod po startu bez účtu: k maskotovi doskáče hladová díra, očichá ho, sežere,
-//  spolkne celou obrazovku a tunelem času se letí na přihlášení. Jen výpočet pohybu,
-//  zvuk v prstech a jiskry k němu přidává WelcomeDirector.
+//  spolkne celou obrazovku a tunelem času se letí na přihlášení. Tam díra oba vyprskne
+//  a odletí. Jen výpočet pohybu, zvuk v prstech a jiskry k němu přidává WelcomeDirector.
 //
 
 import CoreGraphics
@@ -16,7 +16,9 @@ struct HoleHunt {
     /// Začátky jednotlivých okamžiků v sekundách.
     enum Beat {
         static let enters = 0.05, sniffs = 0.62, opens = 0.86, sucks = 1.08
-        static let gulps = 1.76, lunges = 2.04, tunnel = 2.34, splits = 2.68, ends = 3.08
+        static let gulps = 1.76, lunges = 2.04
+        /// V tunelu se nejdřív letí o samotě, pak ve dvou a nakonec je to vcucne východ.
+        static let tunnel = 2.34, splits = 3.85, leaves = 5.05, ends = 5.5
     }
 
     private static let mascot = LaunchView.mascotSize
@@ -141,34 +143,46 @@ struct HoleHunt {
         return .init(strength: 125 * pow(share, 1.3), twist: 3.2 * pow(share, 2))
     }
 
-    /// V tunelu proletí kolem kamery do dálky.
+    /// V tunelu proletí kolem kamery a chvíli se v něm převaluje.
     private func tumbling(_ t: Double) -> WelcomeFrame.Actor? {
         guard t > Beat.tunnel - 0.04, t < Beat.splits else { return nil }
-        let share = (t - Beat.tunnel + 0.04) / (Beat.splits - Beat.tunnel + 0.04)
-        let far = Ease.outCubic(share)
-        var actor = WelcomeFrame.Actor(size: 330 - 220 * far)
+        let age = t - Beat.tunnel + 0.04
+        let far = Ease.outCubic(age / 0.6)
+        // Než se rozdvojí, rozklepe se a natáhne do stran.
+        let tremble = Ease.inOut((t - Beat.splits + 0.4) / 0.35)
+        let drift = far * (1 - tremble)
+        var actor = WelcomeFrame.Actor(size: 330 - 165 * far)
         actor.center = CGPoint(
-            x: middle.x + sin(share * 5) * 70 * (1 - far), y: size.height + 190 + (middle.y - size.height - 190) * far
+            x: middle.x + sin(age * 3.3) * 84 * drift + sin(t * 95) * 6 * tremble,
+            y: size.height + 190 + (middle.y - size.height - 190) * far + sin(age * 4.6) * 56 * drift
         )
-        actor.rotation = -400 * share
+        actor.rotation = -360 * Ease.outCubic(age / 0.95) + sin(age * 5) * 17 * drift
+        actor.stretch = CGSize(width: 1 + 0.3 * tremble, height: 1 - 0.14 * tremble)
         actor.isFlying = true
-        actor.pose.feeling = .shocked
+        actor.pose.time = t
+        actor.pose.feeling = age < 0.65 || tremble > 0.2 ? .shocked : .puzzled
+        // Kouká po věcech, které letí kolem.
+        actor.pose.look = CGPoint(x: sin(age * 4) * drift, y: cos(age * 3.1) * 0.8 * drift)
         return actor
     }
 
-    /// Po rozdvojení kolem sebe obíhají a mizí v dálce.
+    /// Po rozdvojení letí vedle sebe, prohlédnou se a zmizí v dálce.
     func twin(_ side: TugOfWar.Side, at t: Double) -> WelcomeFrame.Actor? {
         guard t > Beat.splits, t < Beat.ends + 0.1 else { return nil }
         let age = t - Beat.splits
-        let apart = Ease.outBack(age / 0.22)
-        let away = pow(max(0, min(1, (age - 0.16) / 0.3)), 2)
-        let angle = age * 6 + (side == .knight ? .pi : 0)
-        let orbit = 96 * apart * (1 - away)
-        var actor = WelcomeFrame.Actor(size: max(1, (110 + 34 * apart) * (1 - away)))
-        actor.center = CGPoint(x: middle.x + cos(angle) * orbit, y: middle.y + sin(angle) * orbit * 0.8)
-        actor.rotation = side.direction * 40 + age * 260
+        let apart = Ease.outBack(age / 0.32)
+        let away = pow(max(0, min(1, (t - Beat.leaves) / (Beat.ends - Beat.leaves))), 2)
+        let phase = side == .knight ? 0 : 2.1
+        var actor = WelcomeFrame.Actor(size: max(1, (104 + 34 * apart) * (1 - away)))
+        actor.center = CGPoint(
+            x: middle.x + (side.direction * min(size.width * 0.23, 130) * apart + sin(age * 2.6 + phase) * 14) * (1 - away),
+            y: middle.y + (24 + sin(age * 4.4 + phase) * 28) * (1 - away)
+        )
+        actor.rotation = side.direction * (360 * (1 - Ease.outCubic(age / 0.6)) - 10 + 420 * away) + sin(age * 5 + phase) * 15
         actor.isFlying = true
-        actor.pose.feeling = .shocked
+        // Rytíř křičí celou cestu, budoucnosti se to líbí.
+        actor.pose.feeling = side == .knight || age < 0.55 || away > 0 ? .shocked : .happy
+        actor.pose.look = CGPoint(x: -side.direction * Ease.inOut((age - 0.3) / 0.2), y: 0)
         actor.pose.time = t
         return actor
     }
@@ -185,19 +199,102 @@ struct HoleHunt {
 
     /// Letopočty, které v tunelu prolétají kolem.
     func years(at t: Double) -> [WelcomeFrame.Year] {
-        [1386, 1492, 1620, 1789, 1918, 1969, 2077, 2387].enumerated().compactMap { index, year in
-            let age = (t - Beat.tunnel + 0.1 - Double(index) * 0.075) / 0.42
-            guard age > 0, age < 1 else { return nil }
-            let angle = Double(index) * 2.4 + 0.6
-            let near = pow(age, 2.4)
+        [1386, 1415, 1492, 1620, 1789, 1848, 1918, 1969, 1989, 2026, 2077, 2150, 2387].enumerated().compactMap { index, year in
+            guard let place = passing(t, index, every: 0.215, life: 0.62, turn: 2.4, phase: 0.6) else { return nil }
+            return .init(year: year, center: place.center, scale: 0.12 + place.near * 1.7, opacity: place.opacity)
+        }
+    }
+
+    /// Hodiny, mince a zbraně z obou dob, letí mezi letopočty.
+    func debris(at t: Double) -> [WelcomeFrame.Debris] {
+        (0..<15).compactMap { index in
+            guard let place = passing(t, index, every: 0.19, life: 0.8, turn: 1.9, phase: 2.2) else { return nil }
+            let kinds = WelcomeFrame.Debris.Kind.allCases
             return .init(
-                year: year,
-                center: CGPoint(
-                    x: middle.x + cos(angle) * (24 + near * size.width * 0.75),
-                    y: middle.y + sin(angle) * (24 + near * size.height * 0.5)
-                ),
-                scale: 0.12 + near * 1.7, opacity: min(1, age * 4)
+                id: index, kind: kinds[index % kinds.count], center: place.center, scale: 0.15 + place.near * 2.1,
+                rotation: Double(index) * 70 + t * (index.isMultiple(of: 2) ? 190 : -150), opacity: place.opacity
             )
         }
+    }
+
+    /// Kde je věc, která z dálky proletí kolem kamery.
+    private func passing(
+        _ t: Double, _ index: Int, every step: Double, life: Double, turn: Double, phase: Double
+    ) -> (center: CGPoint, near: Double, opacity: Double)? {
+        let age = (t - Beat.tunnel + 0.1 - Double(index) * step) / life
+        guard age > 0, age < 1 else { return nil }
+        let angle = Double(index) * turn + phase
+        let near = pow(age, 2.4)
+        return (
+            CGPoint(
+                x: middle.x + cos(angle) * (24 + near * size.width * 0.75),
+                y: middle.y + sin(angle) * (24 + near * size.height * 0.5)
+            ),
+            near, min(1, age * 4)
+        )
+    }
+}
+
+/// Díra na přihlášení. Vznáší se nahoře uprostřed, odlétá do dálky a umí se vrátit.
+struct HoleGate {
+    /// Celá obrazovka.
+    let size: CGSize
+    /// Spodek výřezu displeje.
+    let top: CGFloat
+    /// Podlaha pod maskoty.
+    let floor: CGFloat
+
+    var radius: CGFloat { max(20, min(size.width * 0.2, (floor - top) * 0.155, 110)) }
+    var center: CGPoint { CGPoint(x: size.width / 2, y: top + 16 + radius * 1.35) }
+
+    /// `shown` je 0 schovaná nad obrazovkou a 1 na místě.
+    func hovering(_ shown: Double, time: Double) -> WelcomeFrame.Hole {
+        let above = -radius * 2
+        return .init(
+            center: CGPoint(x: center.x + sin(time * 1.9) * 6, y: above + (center.y + sin(time * 2.7) * 5 - above) * shown),
+            radius: radius, wobble: 0.6, hunger: 0.35
+        )
+    }
+
+    /// Přikrčí se, zhoupne se nad maskoty a zmizí v dálce na obloze.
+    func leaving(_ share: Double) -> WelcomeFrame.Hole {
+        let crouch = Ease.pulse(share / 0.24)
+        let run = Ease.inOut((share - 0.16) / 0.84)
+        let path = [
+            center, CGPoint(x: -size.width * 0.12, y: center.y + radius * 2.3),
+            CGPoint(x: size.width * 0.42, y: top - 40), vanishing
+        ]
+        let rest = 1 - run
+        let weights = [rest * rest * rest, 3 * rest * rest * run, 3 * rest * run * run, run * run * run]
+        var hole = WelcomeFrame.Hole(center: .zero, radius: max(1, radius * (1 - pow(run, 1.3))))
+        hole.center.x = zip(path, weights).reduce(0) { $0 + $1.0.x * $1.1 }
+        hole.center.y = zip(path, weights).reduce(0) { $0 + $1.0.y * $1.1 } + 16 * crouch
+        hole.stretch = CGSize(width: 1 + 0.2 * crouch, height: 1 - 0.18 * crouch)
+        hole.wobble = 0.6 + 0.8 * crouch
+        hole.hunger = 0.35
+        return hole
+    }
+
+    /// Tam se na obloze ztratí a blikne.
+    var vanishing: CGPoint { CGPoint(x: size.width * 0.7, y: top + 34) }
+
+    /// Vrátí se pro poraženého: slétne nad něj, vcucne ho, přenese domů a vyprskne.
+    func fetching(at t: Double, from start: CGPoint, to end: CGPoint, radius: CGFloat) -> WelcomeFrame.Hole? {
+        guard t > Fetch.comes, t < Fetch.gone else { return nil }
+        let above = -radius * 2
+        let down = Ease.outBack((t - Fetch.comes) / (Fetch.sucks - Fetch.comes))
+        let across = Ease.inOut((t - Fetch.carries) / (Fetch.spits - Fetch.carries))
+        let up = Ease.inCubic((t - Fetch.spits - 0.2) / (Fetch.gone - Fetch.spits - 0.2))
+        var hole = WelcomeFrame.Hole(center: CGPoint(x: start.x + (end.x - start.x) * across, y: 0), radius: radius)
+        hole.center.y = above + (start.y + (end.y - start.y) * across - above) * down * (1 - up) - 26 * Ease.pulse(across)
+        let gulp = Ease.pulse((t - Fetch.carries) / 0.2), spit = Ease.pulse((t - Fetch.spits + 0.08) / 0.2)
+        hole.stretch = CGSize(width: 1 + 0.2 * gulp - 0.14 * spit, height: 1 - 0.16 * gulp + 0.18 * spit)
+        hole.wobble = 0.6 + gulp + 0.8 * spit
+        hole.hunger = Ease.pulse((t - Fetch.sucks + 0.1) / 0.6)
+        return hole
+    }
+
+    enum Fetch {
+        static let comes = 2.2, sucks = 2.75, carries = 3.1, spits = 3.6, lands = 3.92, gone = 4.3
     }
 }

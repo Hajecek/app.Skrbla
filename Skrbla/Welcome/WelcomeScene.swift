@@ -2,9 +2,8 @@
 //  WelcomeScene.swift
 //  Skrbla
 //
-//  Animovaná scéna uvítací obrazovky: díra, která sežere maskota ze startu, stroj času, dva
-//  světy a přetahovaná rytíře s maskotem z budoucnosti. Co se děje, počítá WelcomeDirector,
-//  tady se to jen kreslí.
+//  Animovaná scéna uvítací obrazovky: díra, která sežere maskota ze startu a vyprskne z něj dva,
+//  jejich světy, přetahovaná a souboj. Co se děje, počítá WelcomeDirector, tady se to jen kreslí.
 //
 
 import SwiftUI
@@ -56,7 +55,7 @@ struct WelcomeStage: View {
             if frame.worldFloor > 0 { worlds }
             if !frame.hasWorlds {
                 // Světy se chystají už za úvodem, vidět je z něj ale jen pozadí.
-                if frame.time == 0, WelcomeWarmUp.isNeeded { Rehearsal(size: frame.machine.size, center: frame.machine.center).equatable() }
+                if frame.time == 0, WelcomeWarmUp.isNeeded { Rehearsal(center: CGPoint(x: frame.seam, y: frame.worldFloor * 0.4)).equatable() }
                 SkrblaTheme.background(scheme)
             }
             CastLayer(frame: frame)
@@ -76,8 +75,8 @@ struct WelcomeStage: View {
 
 /// Generálka: pár snímků se vším, co se ve scéně kdy objeví. Napoprvé se efekty a kostýmy
 /// kreslí dlouho, tak ať se to stane za úvodem, kde maskot stojí a zásek nikdo nepozná.
+/// Souboj tu není: stál by vteřinu čekání navíc a kreslí se plynule i napoprvé.
 private struct Rehearsal: View, Equatable {
-    let size: CGFloat
     let center: CGPoint
 
     var body: some View {
@@ -100,11 +99,13 @@ private struct Rehearsal: View, Equatable {
         var frame = WelcomeFrame()
         frame.hasWorlds = true
         frame.seam = center.x
-        frame.machine = .init(center: center, size: size, scale: 1, energy: 0.5, year: 1386, assembly: 1.4, portal: 0.5)
         frame.hole = .init(center: center, radius: 60, wobble: 1, hunger: 1, opacity: 0.5)
         frame.pull = .init(strength: 30, twist: 1)
         frame.tunnel = .init(center: center, radius: 80, split: 0.5)
         frame.years = [.init(year: 1386, center: center, scale: 1, opacity: 0.5), .init(year: 2387, center: center, scale: 0.5, opacity: 1)]
+        frame.debris = WelcomeFrame.Debris.Kind.allCases.enumerated().map {
+            .init(id: $0, kind: $1, center: center, scale: 1, rotation: 20, opacity: 0.8)
+        }
         frame.original = .init(center: center, size: 120, pose: shocked)
         frame.knight = .init(center: center, size: 120, pose: shocked)
         frame.future = .init(center: center, size: 120, pose: shocked)
@@ -113,8 +114,8 @@ private struct Rehearsal: View, Equatable {
         }
         frame.coin = .init(center: center, size: 40, spin: 30)
         frame.tension = 0.4
-        frame.bubbles = WelcomeLine.meeting.enumerated().map { .init(id: $0, line: $1, opacity: 0.5, head: center) }
-        let kinds: [WelcomeFrame.Particle.Kind] = [.coin, .dust, .star, .goo, .fur, .streak, .ring]
+        frame.bubbles = WelcomeLine.meetings[0].enumerated().map { .init(id: $0, line: $1, opacity: 0.5, head: center) }
+        let kinds: [WelcomeFrame.Particle.Kind] = [.coin, .dust, .star, .goo, .fur, .streak, .ring, .boom, .slash]
         frame.particles = kinds.enumerated().map { index, kind in
             .init(
                 id: index, kind: kind, position: center, velocity: CGVector(dx: 200, dy: 200),
@@ -131,43 +132,43 @@ private struct CastLayer: View {
 
     var body: some View {
         ZStack {
+            shots(isFar: true)
             if let hole = frame.hole { HungryHole(hole: hole, time: frame.time) }
             if let tunnel = frame.tunnel { TimeTunnel(tunnel: tunnel, time: frame.time) }
+            if !frame.debris.isEmpty { DebrisLayer(items: frame.debris, time: frame.time) }
             ForEach(frame.years) { TunnelYear(year: $0) }
-            if frame.hasWorlds, frame.machine.scale > 0.01 { machine }
             GroundLayer(frame: frame)
             TrailLayer(trails: frame.trails)
             if let actor = frame.original { original(actor) }
             // Kostým má desítky tvarů s přechody. Vcelku ho nakreslí grafika, jinak by ho maloval procesor.
             if let actor = frame.knight {
-                KnightMascot(size: actor.size, pose: actor.pose).flattened(margin: actor.size * 0.35).modifier(Staged(actor: actor))
+                KnightMascot(size: actor.size, pose: actor.pose).flattened(margin: margin(actor)).modifier(Staged(actor: actor))
             }
             if let actor = frame.future {
-                FutureMascot(size: actor.size, pose: actor.pose).flattened(margin: actor.size * 0.35).modifier(Staged(actor: actor))
+                FutureMascot(size: actor.size, pose: actor.pose).flattened(margin: margin(actor)).modifier(Staged(actor: actor))
             }
+            shots(isFar: false)
             FrontLayer(frame: frame)
+            if let bars = frame.bars { DuelBars(bars: bars) }
             if let coin = frame.coin {
                 CoinFace(size: coin.size)
                     .rotation3DEffect(.degrees(coin.spin), axis: (0, 1, 0), perspective: 0.3)
                     .position(coin.center)
             }
             ForEach(frame.bubbles) { SpeechBubble(bubble: $0) }
+            if let card = frame.card { DuelCard(card: card) }
         }
     }
 
-    private var machine: some View {
-        let machine = frame.machine
-        // Poloviny přilétají zpoza okraje obrazovky.
-        let travel = machine.assembly < 1 ? frame.seam / machine.size + 0.7 : 0
-        return TimeMachine(
-            size: machine.size, time: frame.time, spin: machine.spin, energy: machine.energy, year: machine.year,
-            assembly: machine.assembly, portal: machine.portal, travel: travel
-        )
-        .flattened(margin: machine.size * 0.6, sides: machine.size * travel)
-        .scaleEffect(machine.stretch)
-        .scaleEffect(machine.scale)
-        .opacity(min(1, machine.scale * 2))
-        .position(machine.center)
+    @ViewBuilder
+    private func shots(isFar: Bool) -> some View {
+        let shots = frame.shots.filter { $0.isFar == isFar }
+        if !shots.isEmpty { ShotLayer(shots: shots, seam: frame.seam, time: frame.time) }
+    }
+
+    /// Tasená zbraň a silové pole sahají daleko od těla.
+    private func margin(_ actor: WelcomeFrame.Actor) -> CGFloat {
+        actor.size * (actor.pose.armed > 0 ? 0.72 : 0.35)
     }
 
     /// Dokud maskot jen stojí, je to tentýž obrázek jako na úvodní obrazovce.
@@ -222,8 +223,8 @@ private struct SeamGlow: View {
 
 private extension View {
     /// Nakreslí obsah vcelku na grafice. Okraj je na to, co přečnívá, jinak by se to uřízlo.
-    func flattened(margin: CGFloat, sides: CGFloat = 0) -> some View {
-        padding(margin).padding(.horizontal, sides).drawingGroup().padding(.horizontal, -sides).padding(-margin)
+    func flattened(margin: CGFloat) -> some View {
+        padding(margin).drawingGroup().padding(-margin)
     }
 }
 
@@ -293,6 +294,8 @@ private struct FrontLayer: View {
                 case .fur: drawFur(context, item)
                 case .streak: drawStreak(context, item)
                 case .ring: drawRing(context, item)
+                case .boom: drawBoom(context, item)
+                case .slash: drawSlash(context, item)
                 case .dust: break
                 }
             }
@@ -401,6 +404,46 @@ private struct FrontLayer: View {
         ))
         context.stroke(ring, with: .color(Color(hex: 0x9BF4FF).opacity(1 - share)), lineWidth: 18 * (1 - share) + 1)
         context.stroke(ring, with: .color(.white.opacity(1 - share)), lineWidth: 7 * (1 - share) + 0.5)
+    }
+
+    /// Komiksový výbuch: ostnaté vrstvy, vlevo ohnivé a vpravo neonové.
+    private func drawBoom(_ context: GraphicsContext, _ item: WelcomeFrame.Particle) {
+        let share = item.age / item.life
+        let grown = Ease.outBack(share / 0.4) * (1 - Ease.inCubic((share - 0.55) / 0.45))
+        guard grown > 0.02 else { return }
+        let colors = item.spin == 0
+            ? [Color(hex: 0xE2452C), Color(hex: 0xFFB43D), Color(hex: 0xFFF6C2)]
+            : [Color(hex: 0xFF4FD8), Color(hex: 0x3DF5FF), .white]
+        for (index, color) in colors.enumerated() {
+            let radius = item.size * grown * (1 - CGFloat(index) * 0.3)
+            var blast = Path()
+            blast.addLines((0..<24).map { spike in
+                let angle = Double(spike) * .pi / 12 + Double(item.id) + Double(index) * 0.2
+                let reach = radius * (spike.isMultiple(of: 2) ? 1 - 0.16 * CGFloat(spike % 3) : 0.6)
+                return CGPoint(x: item.position.x + cos(angle) * reach, y: item.position.y + sin(angle) * reach)
+            })
+            blast.closeSubpath()
+            if index == 0 { context.stroke(blast, with: .color(Color(hex: 0x1E1931)), style: StrokeStyle(lineWidth: 9, lineJoin: .round)) }
+            context.fill(blast, with: .color(color))
+        }
+    }
+
+    /// Šmouha za čepelí, `spin` je její sklon.
+    private func drawSlash(_ context: GraphicsContext, _ item: WelcomeFrame.Particle) {
+        let share = item.age / item.life
+        var layer = context
+        layer.opacity = 1 - Ease.inCubic(share)
+        layer.translateBy(x: item.position.x, y: item.position.y)
+        layer.rotate(by: .degrees(item.spin))
+        let long = item.size * (0.7 + 0.5 * Ease.outCubic(share)), wide = item.size * 0.26 * (1 - share)
+        for (color, part) in [(Color(hex: 0x3DF5FF), 1.0), (.white, 0.5)] {
+            let cut = Path { path in
+                path.move(to: CGPoint(x: -long, y: 0))
+                path.addQuadCurve(to: CGPoint(x: long, y: 0), control: CGPoint(x: 0, y: -wide * part * 2))
+                path.addQuadCurve(to: CGPoint(x: -long, y: 0), control: CGPoint(x: 0, y: wide * part))
+            }
+            layer.fill(cut, with: .color(color))
+        }
     }
 
     private func drawCoin(_ context: GraphicsContext, _ item: WelcomeFrame.Particle) {

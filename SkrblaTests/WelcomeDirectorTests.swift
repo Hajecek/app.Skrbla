@@ -2,7 +2,7 @@
 //  WelcomeDirectorTests.swift
 //  SkrblaTests
 //
-//  Úvod po startu: díra sežere maskota, na přihlášení ho vyprskne a panel vyjede právě jednou.
+//  Úvod po startu: díra sežere maskota, na přihlášení ho vyprskne a odletí. Pak se bojuje a přetahuje.
 //
 
 import SwiftUI
@@ -45,10 +45,12 @@ struct WelcomeDirectorTests {
         director.start(afterLaunch: true)
 
         var wasPulled = false, hadTunnel = false, last = WelcomeFrame()
-        play(from: 0, to: 6.5) { time, frame in
+        var inTunnel = 0
+        play(from: 0, to: 10) { time, frame in
             now = time
             wasPulled = wasPulled || frame.pull != nil
             hadTunnel = hadTunnel || (frame.tunnel != nil && !frame.hasWorlds)
+            if frame.tunnel != nil { inTunnel += 1 }
             // Panel smí vyjet, až když je za ním přihlašovací obrazovka.
             if frame.hasWorlds { #expect(frame.original == nil) }
             last = frame
@@ -56,12 +58,14 @@ struct WelcomeDirectorTests {
         #expect(wasPulled && hadTunnel)
         let ready = try #require(readyAt.first)
         #expect(readyAt.count == 1)
-        #expect(ready > 3 && ready < 3.6)
-        // Oba stojí na svých stranách a díra s tunelem zmizely.
+        #expect(ready > 5.4 && ready < 6)
+        // Tunelem se letí aspoň tři sekundy.
+        #expect(inTunnel > 180)
+        // Oba stojí na svých stranách, mince mezi nimi a díra odletěla.
         let knight = try #require(last.knight), future = try #require(last.future)
         #expect(knight.center.x < size.width / 2 && future.center.x > size.width / 2)
         #expect(!knight.isFlying && !future.isFlying)
-        #expect(last.hole == nil && last.tunnel == nil)
+        #expect(last.hole == nil && last.tunnel == nil && last.coin != nil)
     }
 
     @Test func tapSkipsToLogin() {
@@ -79,7 +83,7 @@ struct WelcomeDirectorTests {
         var isReady = false
         director.onReady = { isReady = true }
         director.start(afterLaunch: false)
-        play(from: 0, to: 0.4) { _, frame in
+        play(from: 0, to: 0.35) { _, frame in
             #expect(frame.original == nil && frame.hole == nil && frame.hasWorlds)
         }
         #expect(isReady)
@@ -102,5 +106,69 @@ struct WelcomeDirectorTests {
         play(from: 0, to: 0.5) { _, _ in }
         let frame = director.frame(at: begin.addingTimeInterval(3.5))
         #expect(frame.original != nil && frame.tunnel == nil)
+    }
+
+    // MARK: - Souboj
+
+    /// Bez pomoci se bojuje do remízy, pak se oba chytí mince a po chvíli bojují znovu.
+    @Test func fightAndTugTakeTurns() {
+        director.start(afterLaunch: false)
+        var story: [String] = [], hadShots = false
+        play(from: 0, to: 45) { _, frame in
+            let part = frame.tension != nil ? "tug" : (frame.bars?.shown ?? 0) > 0.9 ? "duel" : nil
+            if let part, story.last != part { story.append(part) }
+            hadShots = hadShots || frame.shots.contains { $0.target != nil }
+            if let bars = frame.bars { #expect(bars.health.knight > 0 && bars.health.future > 0) }
+        }
+        #expect(hadShots)
+        #expect(Array(story.prefix(3)) == ["duel", "tug", "duel"])
+    }
+
+    @Test(arguments: [(CGFloat(80), TugOfWar.Side.knight), (320, .future)])
+    func tappingWinsTheFight(x: CGFloat, winner: TugOfWar.Side) throws {
+        director.start(afterLaunch: false)
+        play(from: 0, to: 6) { _, _ in }
+        var end = WelcomeFrame()
+        for tap in 0..<16 {
+            director.endDrag(at: CGPoint(x: x, y: 500))
+            play(from: 6 + Double(tap) * 0.15, to: 6.15 + Double(tap) * 0.15) { _, frame in end = frame }
+        }
+        play(from: 8.4, to: 9.6) { _, frame in end = frame }
+        #expect(end[winner]?.pose.feeling == .happy)
+        // Vítězův svět zabral skoro celou obrazovku.
+        #expect(winner == .knight ? end.seam > size.width * 0.8 : end.seam < size.width * 0.2)
+        // Díra si pro poraženého přijede a zase zmizí.
+        var hadHole = false
+        play(from: 9.6, to: 14) { _, frame in
+            hadHole = hadHole || frame.hole != nil
+            end = frame
+        }
+        #expect(hadHole && end.hole == nil && end.tension != nil)
+        #expect(end.knight != nil && end.future != nil)
+    }
+
+    /// Při psaní hesla se nebojuje, oba si zakryjí oči.
+    @Test func passwordStopsTheFight() {
+        director.start(afterLaunch: false)
+        play(from: 0, to: 7) { _, _ in }
+        director.isCovered = true
+        play(from: 7, to: 8.5) { time, frame in
+            #expect(!frame.shots.contains { $0.target != nil })
+            guard time > 8.2 else { return }
+            #expect(frame.knight?.pose.isCovered == true && frame.future?.pose.isCovered == true)
+            #expect(frame.tension != nil)
+        }
+        // A nezačne se ani později.
+        play(from: 8.5, to: 30) { _, frame in #expect(frame.bars == nil || frame.bars!.shown < 0.5) }
+    }
+
+    /// Při čekání na server se vrátí díra a po odpovědi zase zmizí.
+    @Test func holeWaitsWithYou() {
+        director.start(afterLaunch: false)
+        play(from: 0, to: 7) { _, _ in }
+        director.isBusy = true
+        play(from: 7, to: 8.5) { time, frame in if time > 8 { #expect(frame.hole != nil) } }
+        director.isBusy = false
+        play(from: 8.5, to: 10) { time, frame in if time > 9.5 { #expect(frame.hole == nil) } }
     }
 }
