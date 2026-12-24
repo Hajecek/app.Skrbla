@@ -24,6 +24,9 @@ struct ReceiptScanView: View {
     @Environment(\.openURL) private var openURL
     @State private var phase: Phase
     @State private var reading: Task<Void, Never>?
+    @State private var scanned: [ReceiptScanPhoto] = []
+    /// Počet přečtených položek, než se ukážou.
+    @State private var found: Int?
     @State private var picked: [PhotosPickerItem] = []
     @State private var isPicking = false
     @State private var isShooting = false
@@ -160,22 +163,13 @@ struct ReceiptScanView: View {
     }
 
     private var progress: some View {
-        VStack(spacing: 16) {
-            ProgressView().controlSize(.large)
-            Text("Čtu účtenku…").font(.title3.weight(.semibold))
-            Text("Dlouhá účtenka může trvat i půl minuty.")
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-        }
-        .padding(.horizontal, 24)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .accessibilityElement(children: .combine)
-        .safeAreaBar(edge: .top) {
-            ReceiptHeader(title: "Účtenka") {
-                reading?.cancel()
-                show(.start)
+        ReceiptScanningView(photos: scanned, found: found)
+            .safeAreaBar(edge: .top) {
+                ReceiptHeader(title: "Účtenka") {
+                    reading?.cancel()
+                    show(.start)
+                }
             }
-        }
     }
 
     // MARK: - Čtení
@@ -191,6 +185,8 @@ struct ReceiptScanView: View {
 
     private func read(_ load: @escaping () async throws -> [Data]) {
         failure = nil
+        scanned = []
+        found = nil
         show(.reading)
         reading?.cancel()
         reading = Task {
@@ -201,8 +197,19 @@ struct ReceiptScanView: View {
                     guard let photo = await ChatMediaPrep.photo(original, side: 3072) else { throw ChatMediaProblem.unreadable }
                     photos.append(photo)
                 }
-                let receipt = try await ReceiptReader.read(photos)
+                // Řádky pro animaci se hledají, zatímco už čte server.
+                let ready = photos
+                async let answer = ReceiptReader.read(ready)
+                let prepared = await ReceiptScanPhoto.prepare(ready)
                 guard !Task.isCancelled else { return }
+                withAnimation(.easeInOut(duration: 0.3)) { scanned = prepared }
+                let receipt = try await answer
+                guard !Task.isCancelled else { return }
+                // Nad nečitelnou účtenkou se maskot neraduje.
+                if receipt.isLegible, !receipt.items.isEmpty {
+                    withAnimation(.bouncy(duration: 0.45)) { found = receipt.items.count }
+                    try await Task.sleep(for: .seconds(0.9))
+                }
                 show(.items(receipt.items, receipt))
             } catch {
                 guard !Task.isCancelled else { return }

@@ -611,7 +611,7 @@ private struct FutureVisor: View {
     }
 }
 
-private struct VisorGlass: Shape {
+struct VisorGlass: Shape {
     func path(in rect: CGRect) -> Path {
         Path { path in
             path.move(to: CGPoint(x: rect.minX, y: rect.midY - 20))
@@ -634,8 +634,9 @@ private struct VisorGlass: Shape {
 }
 
 /// Oči svítící na vizoru.
-private struct LedEyes: View {
+struct LedEyes: View {
     let pose: CostumePose
+    var light = Neon.cyan
 
     var body: some View {
         ZStack {
@@ -643,8 +644,8 @@ private struct LedEyes: View {
                 eye(side).offset(x: side * 122)
             }
         }
-        .foregroundStyle(Neon.cyan)
-        .shadow(color: Neon.cyan.opacity(0.9), radius: 26)
+        .foregroundStyle(light)
+        .shadow(color: light.opacity(0.9), radius: 26)
     }
 
     @ViewBuilder
@@ -870,7 +871,7 @@ private struct MascotEyes: View {
     }
 }
 
-private struct MascotMouth: View {
+struct MascotMouth: View {
     let feeling: Feeling
 
     var body: some View {
