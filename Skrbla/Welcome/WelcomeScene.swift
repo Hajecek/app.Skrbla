@@ -2,8 +2,9 @@
 //  WelcomeScene.swift
 //  Skrbla
 //
-//  Animovaná scéna uvítací obrazovky: stroj času, dva světy a přetahovaná rytíře s maskotem
-//  z budoucnosti. Co se děje, počítá WelcomeDirector, tady se to jen kreslí.
+//  Animovaná scéna uvítací obrazovky: díra, která sežere maskota ze startu, stroj času, dva
+//  světy a přetahovaná rytíře s maskotem z budoucnosti. Co se děje, počítá WelcomeDirector,
+//  tady se to jen kreslí.
 //
 
 import SwiftUI
@@ -16,7 +17,7 @@ struct WelcomeScene: View {
 
     var body: some View {
         TimelineView(.animation(minimumInterval: reduceMotion ? 0.1 : 1.0 / 60)) { timeline in
-            WelcomeStage(frame: director.frame(at: timeline.date), top: director.top)
+            WelcomeStage(frame: director.frame(at: timeline.date))
         }
         .background(SkrblaTheme.background(scheme))
         .contentShape(Rectangle())
@@ -32,26 +33,111 @@ struct WelcomeScene: View {
 /// Jeden snímek scény.
 struct WelcomeStage: View {
     let frame: WelcomeFrame
-    /// Spodek výřezu displeje.
-    let top: CGFloat
+
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         ZStack {
-            if frame.reveal > 0 { worlds }
-            if frame.machine.scale > 0.01 {
-                TimeMachine(
-                    size: frame.machine.size, time: frame.time, spin: frame.machine.spin,
-                    energy: frame.machine.energy, year: frame.machine.year
+            scene
+                // Otřes kamery. Přiblížení schová okraje, které by posun odkryl.
+                .scaleEffect(1 + 0.05 * frame.punch)
+                .offset(
+                    x: sin(frame.time * 83) * 8 * frame.punch * frame.punch,
+                    y: sin(frame.time * 67 + 1) * 8 * frame.punch * frame.punch
                 )
-                .flattened(margin: frame.machine.size * 0.6)
-                .scaleEffect(frame.machine.scale)
-                .opacity(min(1, frame.machine.scale * 2))
-                .position(frame.machine.center)
+            Color.white.opacity(frame.flash * 0.9)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .clipped()
+    }
+
+    private var scene: some View {
+        ZStack {
+            if frame.worldFloor > 0 { worlds }
+            if !frame.hasWorlds {
+                // Světy se chystají už za úvodem, vidět je z něj ale jen pozadí.
+                if frame.time == 0, WelcomeWarmUp.isNeeded { Rehearsal(size: frame.machine.size, center: frame.machine.center).equatable() }
+                SkrblaTheme.background(scheme)
             }
+            CastLayer(frame: frame)
+        }
+    }
+
+    @ViewBuilder
+    private var worlds: some View {
+        // Dokud nejsou vidět, stojí na místě, ať nezdržují.
+        let time = frame.hasWorlds ? frame.time : 0
+        MedievalWorld(floor: frame.worldFloor, time: time).offset(y: frame.worldShift)
+        FutureWorld(floor: frame.worldFloor, time: time).offset(y: frame.worldShift)
+            .clipShape(WorldSeam(x: frame.seam, time: time))
+        SeamGlow(x: frame.seam, time: time).opacity(frame.seamGlow)
+    }
+}
+
+/// Generálka: pár snímků se vším, co se ve scéně kdy objeví. Napoprvé se efekty a kostýmy
+/// kreslí dlouho, tak ať se to stane za úvodem, kde maskot stojí a zásek nikdo nepozná.
+private struct Rehearsal: View, Equatable {
+    let size: CGFloat
+    let center: CGPoint
+
+    var body: some View {
+        ZStack {
+            // Začátek příběhu: díra přijíždí a maskot na ni kouká.
+            ForEach([Feeling.calm, .puzzled, .shocked], id: \.self) { feeling in
+                CastLayer(frame: WelcomeFrame(
+                    original: .init(center: center, size: LaunchView.mascotSize, pose: CostumePose(feeling: feeling, look: CGPoint(x: 1, y: 0.3))),
+                    hole: .init(center: center, radius: 36, stretch: CGSize(width: 1.1, height: 0.9), wobble: 0.5),
+                    particles: [.init(id: 0, kind: .streak, position: center, velocity: CGVector(dx: 200, dy: 90), age: 0.1, life: 0.5, size: 4, spin: 0)]
+                ))
+            }
+            CastLayer(frame: finale)
+        }
+    }
+
+    /// Všechno ostatní naráz.
+    private var finale: WelcomeFrame {
+        let shocked = CostumePose(feeling: .shocked)
+        var frame = WelcomeFrame()
+        frame.hasWorlds = true
+        frame.seam = center.x
+        frame.machine = .init(center: center, size: size, scale: 1, energy: 0.5, year: 1386, assembly: 1.4, portal: 0.5)
+        frame.hole = .init(center: center, radius: 60, wobble: 1, hunger: 1, opacity: 0.5)
+        frame.pull = .init(strength: 30, twist: 1)
+        frame.tunnel = .init(center: center, radius: 80, split: 0.5)
+        frame.years = [.init(year: 1386, center: center, scale: 1, opacity: 0.5), .init(year: 2387, center: center, scale: 0.5, opacity: 1)]
+        frame.original = .init(center: center, size: 120, pose: shocked)
+        frame.knight = .init(center: center, size: 120, pose: shocked)
+        frame.future = .init(center: center, size: 120, pose: shocked)
+        frame.trails = [TugOfWar.Side.knight, .future].map {
+            .init(side: $0, points: [center, CGPoint(x: center.x + 40, y: center.y + 60)], width: 50, opacity: 0.5)
+        }
+        frame.coin = .init(center: center, size: 40, spin: 30)
+        frame.tension = 0.4
+        frame.bubbles = WelcomeLine.meeting.enumerated().map { .init(id: $0, line: $1, opacity: 0.5, head: center) }
+        let kinds: [WelcomeFrame.Particle.Kind] = [.coin, .dust, .star, .goo, .fur, .streak, .ring]
+        frame.particles = kinds.enumerated().map { index, kind in
+            .init(
+                id: index, kind: kind, position: center, velocity: CGVector(dx: 200, dy: 200),
+                age: 0.4, life: 0.6, size: 20, spin: 400
+            )
+        }
+        return frame
+    }
+}
+
+/// Všechno, co se hýbe před světy.
+private struct CastLayer: View {
+    let frame: WelcomeFrame
+
+    var body: some View {
+        ZStack {
+            if let hole = frame.hole { HungryHole(hole: hole, time: frame.time) }
+            if let tunnel = frame.tunnel { TimeTunnel(tunnel: tunnel, time: frame.time) }
+            ForEach(frame.years) { TunnelYear(year: $0) }
+            if frame.hasWorlds, frame.machine.scale > 0.01 { machine }
             GroundLayer(frame: frame)
-            if let actor = frame.original {
-                Image("Mascot").resizable().scaledToFit().modifier(Staged(actor: actor))
-            }
+            TrailLayer(trails: frame.trails)
+            if let actor = frame.original { original(actor) }
             // Kostým má desítky tvarů s přechody. Vcelku ho nakreslí grafika, jinak by ho maloval procesor.
             if let actor = frame.knight {
                 KnightMascot(size: actor.size, pose: actor.pose).flattened(margin: actor.size * 0.35).modifier(Staged(actor: actor))
@@ -66,45 +152,52 @@ struct WelcomeStage: View {
                     .position(coin.center)
             }
             ForEach(frame.bubbles) { SpeechBubble(bubble: $0) }
-            Color.white.opacity(frame.flash * 0.9)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .clipped()
-        .overlay(alignment: .top) {
-            Text("Skrbla")
-                .font(.system(size: 24, weight: .black).width(.expanded))
-                .foregroundStyle(.white)
-                .shadow(color: .black.opacity(0.35), radius: 6, y: 2)
-                .padding(.top, top + 2)
-                .opacity(frame.titleOpacity)
         }
     }
 
-    /// Každý svět má jen jeden ořez. Dva vnořené (hranice v kruhu) iOS nekreslí správně,
-    /// vnitřní zmizí a budoucnost zakryje celý středověk.
+    private var machine: some View {
+        let machine = frame.machine
+        // Poloviny přilétají zpoza okraje obrazovky.
+        let travel = machine.assembly < 1 ? frame.seam / machine.size + 0.7 : 0
+        return TimeMachine(
+            size: machine.size, time: frame.time, spin: machine.spin, energy: machine.energy, year: machine.year,
+            assembly: machine.assembly, portal: machine.portal, travel: travel
+        )
+        .flattened(margin: machine.size * 0.6, sides: machine.size * travel)
+        .scaleEffect(machine.stretch)
+        .scaleEffect(machine.scale)
+        .opacity(min(1, machine.scale * 2))
+        .position(machine.center)
+    }
+
+    /// Dokud maskot jen stojí, je to tentýž obrázek jako na úvodní obrazovce.
     @ViewBuilder
-    private var worlds: some View {
-        let past = MedievalWorld(floor: frame.worldFloor, time: frame.time).offset(y: frame.worldShift)
-        let future = FutureWorld(floor: frame.worldFloor, time: frame.time).offset(y: frame.worldShift)
-        let seam = WorldSeam(x: frame.seam, time: frame.time)
-        if frame.reveal.isFinite {
-            let burst = Burst(center: frame.machine.center, radius: frame.reveal)
-            past.clipShape(burst)
-            future.clipShape(seam.intersection(burst))
-            burst.stroke(Color(hex: 0x9BF4FF).opacity(0.9), lineWidth: 12).blur(radius: 5)
+    private func original(_ actor: WelcomeFrame.Actor) -> some View {
+        let mascot = Group {
+            if actor.pose.feeling == .calm, actor.pose.look == .zero {
+                Image("Mascot").resizable().scaledToFit()
+            } else {
+                PlainMascot(size: actor.size, pose: actor.pose)
+            }
+        }
+        .modifier(Staged(actor: actor))
+        if let pull = frame.pull, let hole = frame.hole {
+            mascot.layerEffect(
+                ShaderLibrary.holePull(
+                    .float2(hole.center), .float(pull.strength), .float(pull.twist), .float(hole.radius * 0.5)
+                ),
+                maxSampleOffset: CGSize(width: 400, height: 400)
+            )
         } else {
-            past
-            future.clipShape(seam)
-            SeamGlow(x: frame.seam, time: frame.time, fadeEnd: frame.machine.center.y).opacity(frame.seamGlow)
+            mascot
         }
     }
 }
 
-/// Výboj na hranici světů. Nahoře slábne, ať neruší název.
+/// Výboj na hranici světů.
 private struct SeamGlow: View {
     let x: CGFloat
     let time: Double
-    let fadeEnd: CGFloat
 
     /// Kreslí se jen úzký pruh kolem hranice.
     private static let width: CGFloat = 90
@@ -115,11 +208,7 @@ private struct SeamGlow: View {
                 let line = WorldSeamLine(x: Self.width / 2, time: time).path(in: CGRect(origin: .zero, size: size))
                 for (width, color, opacity) in [(20.0, Color(hex: 0x3DF5FF), 0.30), (9, Color(hex: 0x3DF5FF), 0.55), (2.6, .white, 1)] {
                     context.stroke(
-                        line,
-                        with: .linearGradient(
-                            Gradient(colors: [color.opacity(opacity * 0.12), color.opacity(opacity)]),
-                            startPoint: CGPoint(x: 0, y: fadeEnd * 0.55), endPoint: CGPoint(x: 0, y: fadeEnd)
-                        ),
+                        line, with: .color(color.opacity(opacity)),
                         style: StrokeStyle(lineWidth: width, lineCap: .round, lineJoin: .round)
                     )
                 }
@@ -133,8 +222,8 @@ private struct SeamGlow: View {
 
 private extension View {
     /// Nakreslí obsah vcelku na grafice. Okraj je na to, co přečnívá, jinak by se to uřízlo.
-    func flattened(margin: CGFloat) -> some View {
-        padding(margin).drawingGroup().padding(-margin)
+    func flattened(margin: CGFloat, sides: CGFloat = 0) -> some View {
+        padding(margin).padding(.horizontal, sides).drawingGroup().padding(.horizontal, -sides).padding(-margin)
     }
 }
 
@@ -152,16 +241,6 @@ private struct Staged: ViewModifier {
     }
 }
 
-/// Kruh, ve kterém se ze stroje rozlévají oba světy.
-private struct Burst: Shape {
-    let center: CGPoint
-    let radius: CGFloat
-
-    func path(in rect: CGRect) -> Path {
-        Path(ellipseIn: CGRect(x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2))
-    }
-}
-
 /// Stíny a prach pod maskoty.
 private struct GroundLayer: View {
     let frame: WelcomeFrame
@@ -169,7 +248,8 @@ private struct GroundLayer: View {
     var body: some View {
         Canvas { context, _ in
             let floor = frame.worldFloor + frame.worldShift
-            for actor in [frame.knight, frame.future].compactMap(\.self) {
+            // V tunelu žádná zem není.
+            for actor in [frame.knight, frame.future].compactMap(\.self) where frame.hasWorlds {
                 // Čím výš je, tím je stín menší a světlejší.
                 let height = max(0, floor - actor.center.y - actor.size * 0.46)
                 let near = max(0, 1 - height / 170)
@@ -191,7 +271,7 @@ private struct GroundLayer: View {
     }
 }
 
-/// Provaz, paprsek a mince, které vyprší ze stroje.
+/// Provaz, paprsek a všechno, co lítá vzduchem.
 private struct FrontLayer: View {
     let frame: WelcomeFrame
 
@@ -205,7 +285,17 @@ private struct FrontLayer: View {
                 drawRope(lines, from: knight.point(KnightMascot.hand), to: CGPoint(x: coin.center.x - gap, y: coin.center.y), tension)
                 drawBeam(lines, from: future.point(FutureMascot.hand), to: CGPoint(x: coin.center.x + gap, y: coin.center.y))
             }
-            for item in frame.particles where item.kind == .coin { drawCoin(context, item) }
+            for item in frame.particles {
+                switch item.kind {
+                case .coin: drawCoin(context, item)
+                case .star: drawStar(context, item)
+                case .goo: drawGoo(context, item)
+                case .fur: drawFur(context, item)
+                case .streak: drawStreak(context, item)
+                case .ring: drawRing(context, item)
+                case .dust: break
+                }
+            }
         }
         .allowsHitTesting(false)
     }
@@ -233,6 +323,84 @@ private struct FrontLayer: View {
         context.stroke(beam, with: .color(Color(hex: 0x3DF5FF).opacity(0.28)), style: round(18))
         context.stroke(beam, with: .color(Color(hex: 0x3DF5FF).opacity(0.85)), style: round(8))
         context.stroke(beam, with: .color(.white), style: round(3))
+    }
+
+    /// Čtyřcípá hvězdička, jak se v komiksu kreslí náraz.
+    private func drawStar(_ context: GraphicsContext, _ item: WelcomeFrame.Particle) {
+        let share = item.age / item.life
+        let radius = item.size * (share < 0.2 ? 0.4 + share * 3 : 1 - (share - 0.2) * 1.2)
+        guard radius > 0.5 else { return }
+        let turn = item.age * item.spin * .pi / 540 + Double(item.id)
+        var star = Path()
+        star.addLines((0..<8).map { index in
+            let angle = turn + Double(index) * .pi / 4, reach = index.isMultiple(of: 2) ? radius : radius * 0.34
+            return CGPoint(x: item.position.x + cos(angle) * reach, y: item.position.y + sin(angle) * reach)
+        })
+        star.closeSubpath()
+        context.stroke(star, with: .color(Color(hex: 0x1E1931)), style: StrokeStyle(lineWidth: 5, lineJoin: .round))
+        context.fill(star, with: .color([Color(hex: 0xFFF6C2), Color(hex: 0xFFD75E), Color(hex: 0x9BF4FF)][item.id % 3]))
+    }
+
+    /// Kapka slizu se v letu protáhne.
+    private func drawGoo(_ context: GraphicsContext, _ item: WelcomeFrame.Particle) {
+        var layer = context
+        layer.opacity = max(0, item.opacity)
+        layer.translateBy(x: item.position.x, y: item.position.y)
+        layer.rotate(by: .radians(atan2(item.velocity.dy, item.velocity.dx)))
+        let long = item.size * (1 + min(1.4, hypot(item.velocity.dx, item.velocity.dy) / 420))
+        let drop = Path(ellipseIn: CGRect(x: -long / 2, y: -item.size / 2, width: long, height: item.size))
+        layer.stroke(drop, with: .color(Color(hex: 0x1E1931)), lineWidth: 5)
+        layer.fill(drop, with: .color(item.id.isMultiple(of: 2) ? Color(hex: 0x7C5CFF) : Color(hex: 0x3DD6F5)))
+        layer.fill(
+            Path(ellipseIn: CGRect(x: long * 0.08, y: -item.size * 0.32, width: long * 0.26, height: item.size * 0.24)),
+            with: .color(.white.opacity(0.8))
+        )
+    }
+
+    private func drawFur(_ context: GraphicsContext, _ item: WelcomeFrame.Particle) {
+        var layer = context
+        layer.opacity = max(0, item.opacity)
+        layer.translateBy(x: item.position.x, y: item.position.y)
+        layer.rotate(by: .degrees(item.age * item.spin))
+        let size = item.size
+        for (index, bend) in [-0.24, 0, 0.24].enumerated() {
+            var hair = Path()
+            hair.move(to: CGPoint(x: -size / 2, y: 0))
+            hair.addQuadCurve(to: CGPoint(x: size / 2, y: size * bend), control: CGPoint(x: 0, y: size * bend * 0.1))
+            layer.stroke(
+                hair, with: .color([Color(hex: 0x17C964), Color(hex: 0x2CEB82), Color(hex: 0x0E9F4C)][index]),
+                style: StrokeStyle(lineWidth: size * 0.36, lineCap: .round)
+            )
+        }
+    }
+
+    private func drawStreak(_ context: GraphicsContext, _ item: WelcomeFrame.Particle) {
+        let speed = max(1, hypot(item.velocity.dx, item.velocity.dy))
+        let length = min(70, speed * 0.09)
+        let end = CGPoint(
+            x: item.position.x - item.velocity.dx / speed * length, y: item.position.y - item.velocity.dy / speed * length
+        )
+        var line = Path()
+        line.move(to: item.position)
+        line.addLine(to: end)
+        context.stroke(
+            line,
+            with: .linearGradient(
+                Gradient(colors: [Color(hex: 0x7C5CFF).opacity(min(1, item.age * 8)), Color(hex: 0x7C5CFF).opacity(0)]),
+                startPoint: item.position, endPoint: end
+            ),
+            style: StrokeStyle(lineWidth: item.size, lineCap: .round)
+        )
+    }
+
+    private func drawRing(_ context: GraphicsContext, _ item: WelcomeFrame.Particle) {
+        let share = item.age / item.life
+        let radius = item.size * (0.3 + 0.7 * Ease.outCubic(share))
+        let ring = Path(ellipseIn: CGRect(
+            x: item.position.x - radius, y: item.position.y - radius, width: radius * 2, height: radius * 2
+        ))
+        context.stroke(ring, with: .color(Color(hex: 0x9BF4FF).opacity(1 - share)), lineWidth: 18 * (1 - share) + 1)
+        context.stroke(ring, with: .color(.white.opacity(1 - share)), lineWidth: 7 * (1 - share) + 0.5)
     }
 
     private func drawCoin(_ context: GraphicsContext, _ item: WelcomeFrame.Particle) {

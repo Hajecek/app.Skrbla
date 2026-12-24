@@ -238,6 +238,14 @@ struct LaunchView: View {
         method = DeviceUnlock.currentMethod()
         if coldStart {
             await waitForSmoothFrames()
+            guard !Task.isCancelled else { return }
+            // Bez účtu maskota přebírá uvítací obrazovka, která ho kreslí na stejném místě.
+            if !authState.isLoggedIn, !reduceMotion {
+                stage = .done
+                onDone()
+                onHidden()
+                return
+            }
             if !reduceMotion { hops += 1 }
             // Nechá maskota doskočit a dopružit.
             try? await Task.sleep(for: .milliseconds(reduceMotion ? 700 : 1100))

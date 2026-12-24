@@ -62,6 +62,8 @@ struct WelcomePanel: View {
                 .fill(SkrblaTheme.surface(scheme))
                 .overlay { shape.strokeBorder(SkrblaTheme.text(scheme).opacity(0.08)) }
                 .shadow(color: .black.opacity(0.28), radius: 18, y: -4)
+                // Přesah pod okraj, při odskoku panelu by tam prosvítala scéna.
+                .padding(.bottom, -80)
                 .ignoresSafeArea(edges: .bottom)
         }
         .foregroundStyle(SkrblaTheme.text(scheme))

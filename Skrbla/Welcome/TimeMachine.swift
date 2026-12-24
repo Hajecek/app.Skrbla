@@ -3,6 +3,7 @@
 //  Skrbla
 //
 //  Stroj času: obruč napůl z mosazi a napůl z neonu, uprostřed vír a pod ním letopočet.
+//  Umí se složit: poloviny přilétnou ze stran a zaklapnou kolem díry.
 //
 
 import SwiftUI
@@ -16,17 +17,35 @@ struct TimeMachine: View {
     /// 0 v klidu, 1 když se přetěžuje.
     let energy: Double
     let year: Int
+    /// 0 rozložený mimo, 1 složený. Část nad 1 ještě vyskakují kola a displej.
+    var assembly = 2.0
+    /// Viditelnost víru, než do obruče dosedne díra ze startu.
+    var portal = 1.0
+    /// Odkud poloviny přilétají, v násobcích průměru.
+    var travel: CGFloat = 1.8
 
     private let canvas: CGFloat = 400
 
+    /// Poloměr víru v násobcích průměru obruče.
+    static let portalRadius: CGFloat = 0.3975
+
+    /// Poloviny přirážejí zrychleně, 0 je na místě a 1 daleko.
+    private var gap: Double { 1 - pow(max(0, min(1, assembly)), 3) }
+
+    /// Kola, svorky a displej naskočí až po zaklapnutí, každé o kousek později.
+    private func pop(_ delay: Double) -> Double {
+        let rest = max(0, min(1, (assembly - 1 - delay) / 0.6)) - 1
+        return 1 + 2.7 * pow(rest, 3) + 1.7 * pow(rest, 2)
+    }
+
     var body: some View {
         ZStack {
-            halo
+            halo.opacity(portal)
             gears
-            vortex
+            vortex.opacity(portal)
             ring
             clamps
-            display.offset(y: 232)
+            display.scaleEffect(pop(0.35)).offset(y: 232)
         }
         .frame(width: canvas, height: canvas)
         .scaleEffect(size / canvas)
@@ -53,18 +72,33 @@ struct TimeMachine: View {
 
     private var ring: some View {
         ZStack {
-            Circle().strokeBorder(Machine.ink, lineWidth: 62).frame(width: 412, height: 412)
             // Levá polovina je z minulosti, pravá z budoucnosti.
-            Circle().inset(by: 25).trim(from: 0.25, to: 0.75).stroke(Machine.brass, lineWidth: 46).frame(width: 412, height: 412)
-            Circle().inset(by: 25).trim(from: -0.001, to: 0.25).stroke(Machine.shell, lineWidth: 46).frame(width: 412, height: 412)
-            Circle().inset(by: 25).trim(from: 0.75, to: 1).stroke(Machine.shell, lineWidth: 46).frame(width: 412, height: 412)
-            Circle().inset(by: 9).trim(from: 0.25, to: 0.75).stroke(.white.opacity(0.4), lineWidth: 5).frame(width: 412, height: 412)
-            ticks
-            lights
-            Circle().strokeBorder(Color(hex: 0x3DF5FF).opacity(0.55 + 0.45 * energy), lineWidth: 6)
-                .frame(width: 326, height: 326)
-                .shadow(color: Color(hex: 0x3DF5FF), radius: 10 + 20 * energy)
+            half(Machine.brass)
+                .overlay { Circle().inset(by: 9).trim(from: 0.25, to: 0.75).stroke(.white.opacity(0.4), lineWidth: 5) }
+                .rotationEffect(.degrees(-38 * gap))
+                .offset(x: -travel * canvas * gap, y: 60 * gap)
+            half(Machine.shell)
+                .scaleEffect(x: -1)
+                .rotationEffect(.degrees(38 * gap))
+                .offset(x: travel * canvas * gap, y: 60 * gap)
+            Group {
+                ticks
+                lights
+                Circle().strokeBorder(Color(hex: 0x3DF5FF).opacity(0.55 + 0.45 * energy), lineWidth: 6)
+                    .frame(width: 326, height: 326)
+                    .shadow(color: Color(hex: 0x3DF5FF), radius: 10 + 20 * energy)
+            }
+            .opacity(assembly >= 1 ? 1 : 0)
         }
+    }
+
+    /// Levá půlka obruče, pravá je zrcadlová.
+    private func half(_ metal: LinearGradient) -> some View {
+        ZStack {
+            Circle().inset(by: 31).trim(from: 0.249, to: 0.751).stroke(Machine.ink, lineWidth: 62)
+            Circle().inset(by: 25).trim(from: 0.25, to: 0.75).stroke(metal, lineWidth: 46)
+        }
+        .frame(width: 412, height: 412)
     }
 
     /// Rysky ciferníku obíhají proti víru.
@@ -95,8 +129,8 @@ struct TimeMachine: View {
 
     private var gears: some View {
         ZStack {
-            gear(teeth: 12, size: 150, turn: spin * 120).offset(x: -188, y: 96)
-            gear(teeth: 9, size: 104, turn: -spin * 160 + 14).offset(x: -214, y: -34)
+            gear(teeth: 12, size: 150, turn: spin * 120).scaleEffect(pop(0)).offset(x: -188, y: 96)
+            gear(teeth: 9, size: 104, turn: -spin * 160 + 14).scaleEffect(pop(0.15)).offset(x: -214, y: -34)
             // Naproti svítící cívky.
             ForEach([-52.0, 30, 112], id: \.self) { y in
                 Capsule()
@@ -107,7 +141,8 @@ struct TimeMachine: View {
                         Capsule().fill(Color(hex: 0xFF4FD8)).frame(width: 44, height: 12).offset(x: 14)
                             .shadow(color: Color(hex: 0xFF4FD8), radius: 8 + 12 * energy)
                     }
-                    .offset(x: 206 - abs(y - 30) * 0.16, y: y)
+                    .offset(x: 206 - abs(y - 30) * 0.16 - 80 * (1 - pop(0.1)), y: y)
+                    .opacity(assembly > 1.1 ? 1 : 0)
             }
         }
     }
@@ -130,6 +165,7 @@ struct TimeMachine: View {
                 .stroke(Machine.ink, lineWidth: 9)
                 .frame(width: 66, height: 68)
                 .overlay { Circle().fill(Machine.ink).frame(width: 20, height: 20) }
+                .scaleEffect(pop(0.05))
                 .offset(y: side * 181)
         }
     }

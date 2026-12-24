@@ -2,8 +2,8 @@
 //  Costumes.swift
 //  Skrbla
 //
-//  Dva maskoti ze stroje času: rytíř a maskot z budoucnosti. Tělo je společný plyš,
-//  kostýmy se kreslí v bodech plátna 1024 × 1024 s počátkem mezi očima.
+//  Maskot ze startu a dva maskoti ze stroje času: rytíř a maskot z budoucnosti. Tělo je
+//  společný plyš, obličeje a kostýmy se kreslí v bodech plátna 1024 × 1024 s počátkem mezi očima.
 //
 
 import SwiftUI
@@ -27,6 +27,39 @@ struct CostumePose: Equatable {
 }
 
 private let ink = Color(hex: 0x1E1931)
+
+// MARK: - Maskot ze startu
+
+/// V klidu se nesmí poznat od obrázku `Mascot`, který ukazuje start aplikace.
+struct PlainMascot: View {
+    let size: CGFloat
+    var pose = CostumePose()
+
+    var body: some View {
+        PlushMascot(size: size) {
+            Group {
+                if pose.feeling == .calm {
+                    ForEach([-1.0, 1.0], id: \.self) { side in
+                        RoundedRectangle(cornerRadius: 48, style: .continuous)
+                            .frame(width: 104, height: pose.isBlinking ? 22 : 148)
+                            .offset(x: side * 122 + pose.look.x * 34, y: pose.look.y * 30)
+                    }
+                    OpenSmile()
+                        .frame(width: 186, height: 118)
+                        .offset(x: pose.look.x * 20, y: 206 + pose.look.y * 18)
+                } else {
+                    Group {
+                        MascotEyes(pose: pose)
+                        MascotMouth(feeling: pose.feeling)
+                    }
+                    .scaleEffect(1.14)
+                    .offset(x: pose.look.x * 14, y: pose.look.y * 14)
+                }
+            }
+            .foregroundStyle(ink)
+        }
+    }
+}
 
 // MARK: - Rytíř
 
@@ -710,8 +743,8 @@ private struct MascotEyes: View {
         if pose.feeling == .puzzled {
             Capsule()
                 .frame(width: 116, height: 26)
-                .rotationEffect(.degrees(side < 0 ? 16 : -14))
-                .offset(x: side * 104, y: side < 0 ? -80 : -104)
+                .rotationEffect(.degrees(side < 0 ? 12 : 10))
+                .offset(x: side * 104, y: side < 0 ? -84 : -126)
         }
     }
 }

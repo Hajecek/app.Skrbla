@@ -42,6 +42,54 @@ struct WelcomeFrame {
         var spin = 0.0
         var energy = 0.0
         var year = 0
+        /// Jak daleko je stroj složený kolem díry, viz `TimeMachine`.
+        var assembly = 2.0
+        var portal = 1.0
+        /// Zmáčknutí, když stroj něco dáví.
+        var stretch = CGSize(width: 1, height: 1)
+    }
+
+    /// Hladová díra ze startu aplikace.
+    struct Hole {
+        var center: CGPoint
+        var radius: CGFloat
+        var stretch = CGSize(width: 1, height: 1)
+        var spin = 0.0
+        /// Rosolovité vlnění okraje.
+        var wobble = 0.0
+        /// 1 když je jícen úplně tmavý.
+        var hunger = 0.0
+        var opacity = 1.0
+    }
+
+    /// Natažení maskota k díře.
+    struct Pull {
+        var strength: CGFloat
+        var twist: Double
+    }
+
+    struct Tunnel {
+        var center: CGPoint
+        var radius: CGFloat
+        /// 1 když se proplétá minulost s budoucností.
+        var split = 0.0
+    }
+
+    struct Year: Identifiable {
+        let year: Int
+        var center: CGPoint
+        var scale: CGFloat
+        var opacity: Double
+
+        var id: Int { year }
+    }
+
+    /// Barevná stopa za letícím maskotem, od nejnovějšího bodu.
+    struct Trail {
+        let side: TugOfWar.Side
+        var points: [CGPoint]
+        var width: CGFloat
+        var opacity: Double
     }
 
     struct Coin {
@@ -63,7 +111,15 @@ struct WelcomeFrame {
     }
 
     struct Particle: Identifiable {
-        enum Kind { case coin, dust }
+        enum Kind {
+            case coin, dust
+            /// Hvězdička z nárazu, sliz z díry a chlup z maskota.
+            case star, goo, fur
+            /// Čára, kterou díra vcucává okolí.
+            case streak
+            /// Rázová vlna.
+            case ring
+        }
 
         let id: Int
         let kind: Kind
@@ -78,13 +134,18 @@ struct WelcomeFrame {
     }
 
     var time = 0.0
-    /// Maskot z úvodu, než ho stroj vtáhne.
+    /// Maskot z úvodu, než ho díra sežere.
     var original: Actor?
+    var hole: Hole?
+    var pull: Pull?
+    var tunnel: Tunnel?
+    var years: [Year] = []
+    var trails: [Trail] = []
     var knight: Actor?
     var future: Actor?
     var machine = Machine()
-    /// Poloměr, do kterého se ze stroje rozlily oba světy.
-    var reveal: CGFloat = 0
+    /// Za maskoty stojí oba světy, jinak je tu jen pozadí úvodu.
+    var hasWorlds = false
     var seam: CGFloat = 0
     var seamGlow = 1.0
     /// Posun pozadí, když panel vyjede nahoru.
@@ -97,7 +158,8 @@ struct WelcomeFrame {
     var bubbles: [Bubble] = []
     var particles: [Particle] = []
     var flash = 0.0
-    var titleOpacity = 0.0
+    /// Otřes kamery, 0 až 1.
+    var punch = 0.0
 }
 
 @MainActor
@@ -126,9 +188,15 @@ final class WelcomeDirector {
 
     // MARK: - Stav příběhu
 
+    /// Přihlášení může vyjet. Volá se jednou.
+    var onReady: (() -> Void)?
+
     private enum Stage: Equatable {
         /// Kryt ještě leží přes obrazovku, stojí tu jen maskot z úvodu.
         case waiting
+        /// Díra maskota sežere a protáhne tunelem.
+        case hunt
+        /// Kolem díry se složí stroj času a oba vyprskne.
         case arrival
         case tugging
         case victory(TugOfWar.Side)
@@ -144,6 +212,8 @@ final class WelcomeDirector {
     private var game = TugOfWar()
     private var spin = 0.0
     private var surge = 0.0
+    private var punch = 0.0
+    private var flash = 0.0
     private var floor: CGFloat = 0
     private var worldFloor: CGFloat = 0
     /// Po změně velikosti obrazovky se panel chvíli usazuje, podlaha se ho zatím drží natvrdo.
@@ -160,15 +230,32 @@ final class WelcomeDirector {
     private var nextID = 0
     private var done: Set<Cue> = []
 
-    private enum Cue: Hashable { case rumble, blast, knightDown, futureDown, meeting, coin, coinDown, grab, tug, crash, back }
+    private enum Cue: Hashable {
+        case hop1, hop2, open, gulp, burp, lunge, split
+        case ready, slam, gag, knightOut, futureOut, knightDown, futureDown, meeting, coin, coinDown, grab
+        case crash, back
+    }
 
     private var isPlaying: Bool { stage == .tugging }
 
-    /// Zvedne oponu, první snímek naváže na úvodní obrazovku.
-    func start() {
+    /// Zvedne oponu. Po startu aplikace první snímek naváže na úvodní obrazovku a maskota
+    /// sežere díra, po odhlášení se už jen vyletí z tunelu.
+    func start(afterLaunch: Bool) {
         guard stage == .waiting else { return }
-        go(to: isCalm ? .tugging : .arrival)
-        if isCalm { nextTalk = 1 }
+        go(to: afterLaunch ? .hunt : .arrival)
+        if isCalm { calmDown() }
+    }
+
+    /// Bez pohybu se rovnou ukáže hotová scéna.
+    private func calmDown() {
+        go(to: .tugging)
+        nextTalk = 1
+        ready()
+    }
+
+    private func ready() {
+        onReady?()
+        onReady = nil
     }
 
     private func go(to next: Stage) {
@@ -222,10 +309,19 @@ final class WelcomeDirector {
 
     private func tap(_ point: CGPoint) {
         guard stage != .waiting, !isCalm, celebratedAt == nil else { return }
+        if stage == .hunt {
+            // Kdo spěchá, úvod přeskočí.
+            flash = 1
+            particles = []
+            impact(.light, 0.8)
+            go(to: .arrival)
+            return
+        }
         let machine = lastFrame.machine
         if stage == .tugging, machine.scale > 0.5,
            hypot(point.x - machine.center.x, point.y - machine.center.y) < machine.size * 0.62 {
             surge = 1
+            punch = max(punch, 0.4)
             rain(9)
             impact(.heavy, 0.9)
             say(WelcomeLine.overload, together: true)
@@ -250,8 +346,10 @@ final class WelcomeDirector {
     func frame(at date: Date) -> WelcomeFrame {
         guard size.width > 0, targetFloor > 0 else { return WelcomeFrame() }
         if let lastDate, date <= lastDate { return lastFrame }
-        // Po návratu z pozadí se zameškaný čas nedohání.
-        let dt = min(lastDate.map { date.timeIntervalSince($0) } ?? 0, 0.1)
+        // Po návratu z pozadí se zameškaný čas nedohání. V úvodu se nesmí přeskočit
+        // ani okamžik, při záseku se jen zpomalí.
+        let longest = stage == .hunt || stage == .arrival ? 1.0 / 25 : 0.1
+        let dt = min(lastDate.map { date.timeIntervalSince($0) } ?? 0, longest)
         lastDate = date
         lastFrame = advance(dt)
         return lastFrame
@@ -266,20 +364,25 @@ final class WelcomeDirector {
         let room = stand - top
         machineRoom += ((room > 330 ? 1 : 0) - machineRoom) * (1 - exp(-9 * dt))
         surge *= exp(-dt * 1.8)
+        punch *= exp(-dt * 6.5)
+        flash *= exp(-dt * 9)
+        if isCalm, stage == .hunt || stage == .arrival { calmDown() }
 
         var frame = WelcomeFrame()
         frame.time = isCalm ? 0 : clock
         frame.worldFloor = worldFloor
         frame.worldShift = stand - worldFloor
         frame.seam = size.width / 2
-        frame.machine.size = min(size.width * 0.44, room * 0.33, 250)
-        frame.machine.center = CGPoint(x: size.width / 2, y: top + 44 + frame.machine.size * 0.54)
+        frame.machine.size = min(size.width * 0.46, room * 0.37, 280)
+        frame.machine.center = CGPoint(x: size.width / 2, y: top + 14 + frame.machine.size * 0.54)
         frame.machine.year = Self.year
         frame.machine.energy = surge
 
         switch stage {
         case .waiting:
-            frame.original = original()
+            frame.original = .init(center: CGPoint(x: size.width / 2, y: size.height / 2), size: LaunchView.mascotSize)
+        case .hunt:
+            hunt(stageTime, dt, &frame)
         case .arrival:
             arrive(stageTime, stand, &frame)
         case .tugging:
@@ -299,14 +402,15 @@ final class WelcomeDirector {
         }
 
         finish(&frame, dt, stand)
-        frame.titleOpacity *= machineRoom
+        frame.flash = max(frame.flash, flash > 0.02 ? flash : 0)
+        frame.punch = isCalm || punch < 0.01 ? 0 : punch
         return frame
     }
 
     /// Podlaha dojíždí za panelem, i když ten změní výšku skokem.
     private func settleFloor(_ dt: Double) -> CGFloat {
         anchoring -= dt
-        guard anchoring <= 0, stage != .waiting else {
+        guard anchoring <= 0, stage != .waiting, stage != .hunt else {
             floor = targetFloor
             worldFloor = targetFloor
             return targetFloor
@@ -335,61 +439,146 @@ final class WelcomeDirector {
         )
     }
 
-    private func original() -> WelcomeFrame.Actor {
-        // Stejné místo a velikost jako v LaunchView.
-        WelcomeFrame.Actor(center: CGPoint(x: size.width / 2, y: size.height / 2), size: LaunchView.mascotSize)
-    }
-
     private static let year = Calendar(identifier: .gregorian).component(.year, from: Date())
     private static let pastYear = 1386, futureYear = 2387
 
+    // MARK: - Díra na lovu
+
+    private func hunt(_ t: Double, _ dt: Double, _ frame: inout WelcomeFrame) {
+        typealias Beat = HoleHunt.Beat
+        let story = HoleHunt(size: size)
+        frame.hole = story.hole(at: t)
+        frame.original = story.original(at: t)
+        frame.pull = story.pull(at: t)
+        frame.tunnel = story.tunnel(at: t)
+        frame.years = story.years(at: t)
+        frame.knight = story.twin(.knight, at: t)
+        frame.future = story.twin(.future, at: t)
+
+        cue(.hop1, t > 0.16) { impact(.soft, 0.6) }
+        cue(.hop2, t > 0.39) { impact(.soft, 0.8) }
+        cue(.open, t > Beat.opens) { impact(.rigid, 0.8) }
+
+        if let hole = frame.hole, t > Beat.opens, t < Beat.gulps {
+            // Vcucává vzduch kolem a chlupy z maskota.
+            attractor = hole.center
+            for _ in 0..<due(38, dt) {
+                let angle = Double.random(in: 0 ... 2 * .pi), far = CGFloat.random(in: 190...330)
+                emit(
+                    .streak, CGPoint(x: hole.center.x + cos(angle) * far, y: hole.center.y + sin(angle) * far),
+                    CGVector(dx: -cos(angle) * 420 - sin(angle) * 160, dy: -sin(angle) * 420 + cos(angle) * 160),
+                    life: 0.5, size: .random(in: 3...6)
+                )
+            }
+            if t > Beat.sucks, let actor = frame.original {
+                for _ in 0..<due(44, dt) {
+                    emit(
+                        .fur, actor.point(CGPoint(x: .random(in: -0.4...0.4), y: .random(in: -0.4...0.4))),
+                        CGVector(dx: .random(in: -120...160), dy: .random(in: -190...190)), life: 0.6, size: .random(in: 8...15)
+                    )
+                }
+                if Int(t * 60) % 5 == 0 { impact(.light, 0.3 + 0.7 * (t - Beat.sucks)) }
+            }
+        }
+        let middle = CGPoint(x: size.width / 2, y: size.height / 2)
+        cue(.gulp, t > Beat.gulps) {
+            particles.removeAll { $0.kind == .streak }
+            impact(.heavy, 1)
+            punch = 0.35
+        }
+        cue(.burp, t > Beat.gulps + 0.2) {
+            attractor = nil
+            impact(.soft, 1)
+            emit(.ring, middle, .zero, life: 0.4, size: 150)
+            burst(.fur, at: middle, count: 7, speed: 170...330)
+            burst(.star, at: middle, count: 6, speed: 220...420)
+        }
+        cue(.lunge, t > Beat.lunges + 0.1) { impact(.rigid, 1) }
+        cue(.split, t > Beat.splits) {
+            flash = 0.85
+            punch = 0.6
+            impact(.heavy, 1)
+            burst(.star, at: middle, count: 14, speed: 260...620)
+        }
+        if t > Beat.ends { go(to: .arrival) }
+    }
+
+    private var owed = 0.0
+
+    /// Kolik kousků má v tomhle snímku přibýt, aby jich bylo `rate` za sekundu.
+    private func due(_ rate: Double, _ dt: Double) -> Int {
+        owed += rate * dt
+        let count = Int(owed)
+        owed -= Double(count)
+        return count
+    }
+
     // MARK: - Příchod
+
+    /// Kdy v části `arrival` co přijde.
+    private enum Entry {
+        /// Tunel se zmenší na díru, obruč do ní dosedne a pak stroj oba vydáví.
+        static let slam = 0.5, gag = 0.78, knight = 1.2, future = 1.5
+        static let meeting = 2.5, coin = 4.0, tug = 5.15
+        static let flight = 0.62
+    }
 
     private func arrive(_ t: Double, _ stand: CGFloat, _ frame: inout WelcomeFrame) {
         let gate = frame.machine.center
-        frame.machine.scale = Ease.outBack(t / 0.5)
-        frame.machine.energy = max(surge, t < 1.8 ? 0.35 + 0.65 * Ease.inOut((t - 0.4) / 1.3) : exp(-(t - 1.8) * 2.6))
+        frame.hasWorlds = true
+        frame.seamGlow = Ease.inOut((t - 0.3) / 0.3)
+        cue(.ready, t > 0.22) { ready() }
 
-        // Stroj maskota nadzvedne, roztočí a vcucne.
-        if t < 1.0 {
-            var actor = original()
-            let crouch = Ease.pulse(t / 0.42)
-            let pull = Ease.inCubic((t - 0.38) / 0.6)
-            let start = actor.center
-            actor.stretch = CGSize(width: 1 + 0.12 * crouch - 0.25 * pull, height: 1 - 0.16 * crouch + 0.25 * pull)
-            actor.isFlying = t > 0.38
-            if actor.isFlying {
-                actor.center = CGPoint(
-                    x: start.x + (gate.x - start.x) * pull + sin(pull * .pi * 2) * 30 * (1 - pull),
-                    y: start.y + (gate.y - start.y) * pull
-                )
-                actor.rotation = pull * pull * 700
-                actor.size *= 1 - 0.95 * pull
+        // Tunel se scvrkne z celé obrazovky na díru.
+        let portal = max(1, frame.machine.size * TimeMachine.portalRadius * machineRoom)
+        let shrink = Ease.inOut(t / 0.46)
+        let landed = Ease.inOut((t - Entry.slam) / 0.22)
+        if landed < 1 {
+            let cover = HoleHunt.cover(size)
+            let middle = CGPoint(x: size.width / 2, y: size.height / 2)
+            frame.tunnel = .init(
+                center: CGPoint(x: middle.x + (gate.x - middle.x) * shrink, y: middle.y + (gate.y - middle.y) * shrink),
+                radius: cover * pow(portal / cover, shrink), split: 1 - Ease.inOut((t - 0.1) / 0.5)
+            )
+        }
+
+        // Kolem ní se srazí obě poloviny stroje.
+        frame.machine.scale = 1
+        frame.machine.portal = landed
+        frame.machine.assembly = t < Entry.slam ? max(0, (t - 0.12) / (Entry.slam - 0.12)) : 1 + min(1, (t - Entry.slam) / 0.6)
+        cue(.slam, t > Entry.slam) {
+            punch = 1
+            impact(.heavy, 1)
+            emit(.ring, gate, .zero, life: 0.45, size: portal * 4.2)
+            for side in [-1.0, 1.0] {
+                burst(.star, at: CGPoint(x: gate.x, y: gate.y + side * portal * 1.14), count: 8, speed: 180...520)
             }
-            frame.original = actor
         }
 
+        // Stroj škytá a nafukuje se, než je vydáví.
+        cue(.gag, t > Entry.gag) { impact(.soft, 1) }
+        let queasy = Ease.inOut((t - Entry.gag) / 0.2) * (1 - Ease.inOut((t - Entry.future) / 0.3))
+        let heave = [Entry.gag, Entry.knight - 0.2, Entry.future - 0.14].reduce(0) { $0 + Ease.pulse((t - $1) / 0.2) }
+        let recoil = [Entry.knight, Entry.future].reduce(CGSize(width: 1, height: 1)) { sum, at in
+            let kick = Ease.wobble(t - at, 0.16)
+            return CGSize(width: sum.width * kick.width, height: sum.height * kick.height)
+        }
+        frame.machine.stretch = CGSize(width: (1 - 0.09 * heave) * recoil.width, height: (1 + 0.07 * heave) * recoil.height)
+        frame.machine.energy = max(surge, 0.55 * queasy, t < Entry.gag ? exp(-abs(t - Entry.slam) * 7) : 0)
         // Letopočet se zblázní.
-        if t > 0.95, t < 1.8 { frame.machine.year = 1000 + Int((t * 7919).truncatingRemainder(dividingBy: 1) * 1900) }
-        cue(.rumble, t > 1.0) { impact(.heavy, 0.7) }
-
-        if t >= 1.8 {
-            cue(.blast, true) { impact(.rigid, 1) }
-            let spread = Ease.outCubic((t - 1.8) / 0.9)
-            frame.reveal = spread >= 1 ? .infinity : spread * hypot(size.width, size.height)
-            frame.flash = max(0, 1 - (t - 1.8) / 0.4)
-            frame.seamGlow = Ease.inOut((t - 2.7) / 0.3)
-            frame.titleOpacity = Ease.inOut((t - 2.2) / 0.6)
-            frame.machine.year = t < 2.6 ? Self.pastYear : t < 3.4 ? Self.futureYear : Self.year
+        if t > Entry.slam, t < Entry.knight {
+            frame.machine.year = 1000 + Int((t * 7919).truncatingRemainder(dividingBy: 1) * 1900)
+        } else {
+            frame.machine.year = t < Entry.future ? Self.pastYear : t < 2.6 ? Self.futureYear : Self.year
         }
 
-        frame.knight = thrown(.knight, t - 1.85, from: gate, stand, .knightDown)
-        frame.future = thrown(.future, t - 2.1, from: gate, stand, .futureDown)
+        frame.knight = thrown(.knight, t - Entry.knight, from: gate, stand, &frame)
+        frame.future = thrown(.future, t - Entry.future, from: gate, stand, &frame)
 
-        cue(.meeting, t > 3.1) { say(WelcomeLine.meeting) }
+        cue(.meeting, t > Entry.meeting) { say(WelcomeLine.meeting) }
 
         // Mince vypadne ze stroje, odrazí se a oba po ní chňapnou.
-        let drop = t - 4.6
+        let drop = t - Entry.coin
         if drop > 0 {
             cue(.coin, true) { surge = 0.5 }
             let hold = hands(frame, stand)
@@ -408,37 +597,71 @@ final class WelcomeDirector {
                 frame.tension = Ease.outCubic((drop - 0.8) / 0.25)
             }
         }
-        if t > 5.75 {
+        if t > Entry.tug {
             game = TugOfWar(start: .random(in: 0...50))
             nextTalk = 0.6
             go(to: .tugging)
         }
     }
 
-    /// Let ze stroje na své místo, přistání s dopružením.
+    /// Vyprsknutí ze stroje na své místo, přistání s poskočením.
     private func thrown(
-        _ side: TugOfWar.Side, _ t: Double, from gate: CGPoint, _ stand: CGFloat, _ landing: Cue
+        _ side: TugOfWar.Side, _ t: Double, from gate: CGPoint, _ stand: CGFloat, _ frame: inout WelcomeFrame
     ) -> WelcomeFrame.Actor? {
         guard t > 0 else { return nil }
+        let isKnight = side == .knight
+        cue(isKnight ? .knightOut : .futureOut, true) {
+            surge = 0.8
+            punch = max(punch, 0.55)
+            flash = max(flash, 0.35)
+            impact(.rigid, 1)
+            emit(.ring, gate, .zero, life: 0.35, size: frame.machine.size * 1.5)
+            burst(.goo, at: gate, count: 11, speed: 160...560)
+            burst(.star, at: gate, count: 6, speed: 240...560)
+        }
         var actor = home(side, stand)
-        let flight = 0.72
-        if t < flight {
-            let share = t / flight
-            actor.isFlying = true
-            actor.center = CGPoint(
-                x: gate.x + (actor.center.x - gate.x) * share,
-                y: gate.y + (actor.center.y - gate.y) * share * share - sin(share * .pi) * 46
+        let end = actor.center
+        let path = { (share: Double) in
+            CGPoint(
+                x: gate.x + (end.x - gate.x) * share,
+                y: gate.y + (end.y - gate.y) * share * share - sin(share * .pi) * 58
             )
-            actor.rotation = side.direction * 540 * (1 - share)
-            actor.size *= 0.2 + 0.8 * Ease.outCubic(share * 1.4)
+        }
+        // Stopa ho před dopadem dožene, jinak by mu trčela z hlavy.
+        if t < Entry.flight {
+            let head = t / Entry.flight, tail = max(0, (t - 0.18) / Entry.flight)
+            frame.trails.append(.init(
+                side: side, points: (0...10).map { path(head + (tail - head) * Double($0) / 10) },
+                width: actor.size * 0.5, opacity: 1 - Ease.inOut((t - Entry.flight + 0.16) / 0.13)
+            ))
+        }
+        if t < Entry.flight {
+            let share = t / Entry.flight
+            actor.isFlying = true
+            actor.center = path(share)
+            // Díra ho vyplivne protaženého, kulatý je až za letu.
+            let squeeze = 0.42 * (1 - Ease.outCubic(share * 2.4))
+            actor.stretch = CGSize(width: 1 - squeeze, height: 1 + squeeze)
+            actor.rotation = side.direction * (720 * (1 - Ease.outCubic(share)) - 14 * Ease.pulse(share))
+            actor.size *= 0.24 + 0.76 * Ease.outCubic(share * 1.5)
             actor.pose.feeling = .shocked
         } else {
-            cue(landing, true) {
+            let since = t - Entry.flight
+            cue(isKnight ? .knightDown : .futureDown, true) {
                 impact(.medium, 1)
-                puff(CGPoint(x: actor.center.x, y: stand))
+                punch = max(punch, 0.4)
+                puff(CGPoint(x: actor.center.x, y: stand), count: 9)
+                burst(.star, at: CGPoint(x: actor.center.x, y: stand - 8), count: 5, speed: 160...340)
             }
-            actor.stretch = Ease.wobble(t - flight, 0.26)
-            actor.pose.feeling = t < flight + 1.1 ? .shocked : .puzzled
+            // Rozplácne se, poskočí a znovu dosedne.
+            let bounce = Ease.pulse((since - 0.09) / 0.26)
+            let flat = Ease.pulse(since / 0.12), again = Ease.wobble(since - 0.35, 0.16)
+            actor.center.y -= actor.size * 0.2 * bounce
+            actor.rotation = side.direction * -9 * bounce
+            actor.stretch = CGSize(
+                width: (1 + 0.34 * flat - 0.08 * bounce) * again.width, height: (1 - 0.32 * flat + 0.1 * bounce) * again.height
+            )
+            actor.pose.feeling = since < 0.75 ? .shocked : .puzzled
         }
         return actor
     }
@@ -506,9 +729,8 @@ final class WelcomeDirector {
     private func coinSize(_ stand: CGFloat) -> CGFloat { mascotSize(stand) * 0.34 }
 
     private func showWorlds(_ frame: inout WelcomeFrame) {
-        frame.reveal = .infinity
+        frame.hasWorlds = true
         frame.machine.scale = 1
-        frame.titleOpacity = 1
     }
 
     // MARK: - Výhra
@@ -549,7 +771,9 @@ final class WelcomeDirector {
 
         cue(.crash, t > 0.6) {
             impact(.heavy, 1)
+            punch = 0.8
             puff(CGPoint(x: landing, y: stand), count: 9)
+            burst(.star, at: CGPoint(x: landing, y: stand - 10), count: 9, speed: 200...480)
             rain(10)
             say(WelcomeLine.victory(winner), pace: 0.5)
         }
@@ -743,6 +967,21 @@ final class WelcomeDirector {
         }
     }
 
+    /// Rozprskne kousky na všechny strany.
+    private func burst(_ kind: WelcomeFrame.Particle.Kind, at point: CGPoint, count: Int, speed: ClosedRange<Double>) {
+        for index in 0..<count {
+            let angle = (Double(index) + .random(in: 0...0.8)) / Double(count) * 2 * .pi
+            let pace = Double.random(in: speed)
+            emit(
+                kind, point, CGVector(dx: cos(angle) * pace, dy: sin(angle) * pace),
+                life: kind == .goo ? 0.75 : .random(in: 0.4...0.65), size: kind == .star ? .random(in: 14...28) : .random(in: 9...20)
+            )
+        }
+    }
+
+    /// Díra, která si přitahuje chlupy a vzduch.
+    private var attractor: CGPoint?
+
     private func emit(_ kind: WelcomeFrame.Particle.Kind, _ point: CGPoint, _ velocity: CGVector, life: Double, size: CGFloat) {
         guard !isCalm else { return }
         particles.append(.init(
@@ -755,7 +994,24 @@ final class WelcomeDirector {
         for index in particles.indices {
             var item = particles[index]
             item.age += dt
-            if item.kind == .coin { item.velocity.dy += 1500 * dt }
+            switch item.kind {
+            case .coin: item.velocity.dy += 1500 * dt
+            case .goo: item.velocity.dy += 1100 * dt
+            case .star:
+                item.velocity.dx *= exp(-4.5 * dt)
+                item.velocity.dy *= exp(-4.5 * dt)
+            case .fur, .streak:
+                if let attractor {
+                    let way = CGVector(dx: attractor.x - item.position.x, dy: attractor.y - item.position.y)
+                    let distance = max(1, hypot(way.dx, way.dy))
+                    if distance < 26 { item.age = item.life }
+                    item.velocity.dx += way.dx / distance * 2300 * dt
+                    item.velocity.dy += way.dy / distance * 2300 * dt
+                } else {
+                    item.velocity.dy += 500 * dt
+                }
+            case .dust, .ring: break
+            }
             item.position.x += item.velocity.dx * dt
             item.position.y += item.velocity.dy * dt
             let ground = stand - item.size / 2
@@ -792,36 +1048,5 @@ final class WelcomeDirector {
         generators[style] = generator
         generator.impactOccurred(intensity: min(1, intensity))
         generator.prepare()
-    }
-}
-
-// MARK: - Křivky
-
-/// Vstup mimo 0 až 1 se ořízne, takže se dá psát rovnou (čas - začátek) / délka.
-private enum Ease {
-    private static func clip(_ value: Double) -> Double { max(0, min(1, value)) }
-
-    static func inOut(_ value: Double) -> Double {
-        let x = clip(value)
-        return x * x * (3 - 2 * x)
-    }
-
-    static func inCubic(_ value: Double) -> Double { pow(clip(value), 3) }
-    static func outCubic(_ value: Double) -> Double { 1 - pow(1 - clip(value), 3) }
-
-    /// Mírně přeletí cíl a vrátí se.
-    static func outBack(_ value: Double) -> Double {
-        let rest = clip(value) - 1
-        return 1 + 2.7 * pow(rest, 3) + 1.7 * pow(rest, 2)
-    }
-
-    /// Nahoru a zase dolů.
-    static func pulse(_ value: Double) -> Double { sin(clip(value) * .pi) }
-
-    /// Zmáčknutí, které se dopruží.
-    static func wobble(_ time: Double, _ depth: Double) -> CGSize {
-        guard time >= 0, time < 1.5 else { return CGSize(width: 1, height: 1) }
-        let amount = depth * exp(-6 * time) * cos(19 * time)
-        return CGSize(width: 1 + amount, height: 1 - amount)
     }
 }
