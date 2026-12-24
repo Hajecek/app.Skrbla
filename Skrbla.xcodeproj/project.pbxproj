@@ -572,6 +572,7 @@
 				INFOPLIST_FILE = Skrbla/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = Skrbla;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.finance";
+				INFOPLIST_KEY_NSCameraUsageDescription = "Skrbla používá fotoaparát, když fotíš účtenku.";
 				INFOPLIST_KEY_NSFaceIDUsageDescription = "Skrbla používá Face ID, aby vaše finance odemkl jen váš obličej.";
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Skrbla používá mikrofon, když hlasem přidáváš výdaj nebo nahráváš hlasovou zprávu.";
 				INFOPLIST_KEY_NSSpeechRecognitionUsageDescription = "Aplikace potřebuje rozpoznávání řeči pro analýzu hlasových příkazů při přidávání transakcí.";
@@ -610,6 +611,7 @@
 				INFOPLIST_FILE = Skrbla/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = Skrbla;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.finance";
+				INFOPLIST_KEY_NSCameraUsageDescription = "Skrbla používá fotoaparát, když fotíš účtenku.";
 				INFOPLIST_KEY_NSFaceIDUsageDescription = "Skrbla používá Face ID, aby vaše finance odemkl jen váš obličej.";
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Skrbla používá mikrofon, když hlasem přidáváš výdaj nebo nahráváš hlasovou zprávu.";
 				INFOPLIST_KEY_NSSpeechRecognitionUsageDescription = "Aplikace potřebuje rozpoznávání řeči pro analýzu hlasových příkazů při přidávání transakcí.";

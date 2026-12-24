@@ -130,6 +130,12 @@ final class FinanceStore: ObservableObject {
         if let data = defaults.data(forKey: Self.key(Self.journalKey, owner)),
            let saved = try? JSONDecoder().decode(FinanceJournal.self, from: data) {
             journal = saved
+            if journal.itemsWaiting == nil {
+                // Starší verze položky ze serveru přeskočila, ať si o celý stav účtu řekne znovu.
+                journal.itemsWaiting = []
+                journal.version = nil
+                saveJournal()
+            }
             return
         }
         // Data z doby před synchronizací: nahraje se všechno, čas změny není známý.
@@ -262,10 +268,23 @@ final class FinanceStore: ObservableObject {
         }
 
         let localExpenses = Dictionary(expenses.map { ($0.id, $0) }) { first, _ in first }
-        var (newExpenses, hasNew) = merged(
-            expenses, snapshot.expenses.map { $0.expense(local: localExpenses[$0.id]) },
-            pending: journal.expenses, refused: journal.refused
-        )
+        var waiting = (journal.itemsWaiting ?? []).intersection(snapshot.expenses.map(\.id))
+        var resent: [UUID] = []
+        let serverExpenses = snapshot.expenses.map { entry -> Expense in
+            let local = localExpenses[entry.id]
+            var expense = entry.expense(local: local)
+            if entry.items == nil {
+                if local?.items?.isEmpty == false { waiting.insert(entry.id) }
+            } else if waiting.remove(entry.id) != nil, entry.items == [], let items = local?.items, !items.isEmpty {
+                // Server už položky uložit umí, dostane je znovu.
+                expense.items = items
+                resent.append(entry.id)
+            }
+            return expense
+        }
+        var (newExpenses, hasNew) = merged(expenses, serverExpenses, pending: journal.expenses, refused: journal.refused)
+        for id in resent where journal.expenses[id] == nil { journal.expenses[id] = Date().timeIntervalSince1970 }
+        journal.itemsWaiting = waiting
         if hasNew { newExpenses.sort { $0.date > $1.date } }
         if newExpenses != expenses { expenses = newExpenses }
 

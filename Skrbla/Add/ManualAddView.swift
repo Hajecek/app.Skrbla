@@ -17,6 +17,8 @@ struct ManualAddView: View {
     @State private var amountIntrinsicSize: CGSize = .zero
     @State private var amountContainerWidth: CGFloat = 0
     let onContinue: (Decimal) -> Void
+    /// Bez akce se tlačítko účtenky neukáže.
+    let onReceipt: (() -> Void)?
     let onClose: () -> Void
 
     private let currencySymbol: String = "Kč"
@@ -28,10 +30,12 @@ struct ManualAddView: View {
         kind: ExpenseKind,
         initialAmount: Decimal = 0,
         onContinue: @escaping (Decimal) -> Void = { _ in },
+        onReceipt: (() -> Void)? = nil,
         onClose: @escaping () -> Void = {}
     ) {
         self.kind = kind
         self.onContinue = onContinue
+        self.onReceipt = onReceipt
         self.onClose = onClose
 
         guard initialAmount > 0 else { return }
@@ -172,6 +176,23 @@ struct ManualAddView: View {
                     .padding(.top, 24)
             }
             .accessibilityLabel("Zavřít")
+
+            if let onReceipt {
+                Button(action: onReceipt) {
+                    Label("Účtenka", systemImage: "doc.text.viewfinder")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 14)
+                        .frame(height: 44)
+                        .glassEffect(.regular.interactive(), in: Capsule())
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .padding(.leading, 16)
+                .padding(.top, 16)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityLabel("Naskenovat účtenku")
+            }
 
             Text(kind.newEntryTitle)
                 .font(.headline)

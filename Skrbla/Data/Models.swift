@@ -67,6 +67,39 @@ enum ExpenseKind: String, Codable, CaseIterable, Identifiable {
     }
 }
 
+/// Jeden řádek účtenky.
+struct ExpenseItem: Codable, Equatable {
+    /// Text přesně z účtenky, u ručně přidané položky prázdný.
+    var raw: String
+    var name: String
+    /// Kusy nebo kilogramy.
+    var quantity: Double
+    var unitPrice: Double?
+    /// Cena celého řádku, sleva je záporná.
+    var total: Double
+    var category: ExpenseCategory
+
+    init(raw: String = "", name: String, quantity: Double = 1, unitPrice: Double? = nil, total: Double, category: ExpenseCategory = .other) {
+        self.raw = raw
+        self.name = name
+        self.quantity = quantity
+        self.unitPrice = unitPrice
+        self.total = total
+        self.category = category
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        raw = try container.decodeIfPresent(String.self, forKey: .raw) ?? ""
+        name = try container.decode(String.self, forKey: .name)
+        quantity = try container.decodeIfPresent(Double.self, forKey: .quantity) ?? 1
+        unitPrice = try container.decodeIfPresent(Double.self, forKey: .unitPrice)
+        total = try container.decode(Double.self, forKey: .total)
+        // Neznámá kategorie z novějšího serveru nesmí shodit celou synchronizaci.
+        category = try container.decodeIfPresent(String.self, forKey: .category).flatMap(ExpenseCategory.init) ?? .other
+    }
+}
+
 struct Expense: Identifiable, Codable, Equatable {
     var id: UUID
     var title: String
@@ -80,6 +113,8 @@ struct Expense: Identifiable, Codable, Equatable {
     var isHiddenFromHome: Bool
     /// Rozdělení mezi víc lidí.
     var split: ExpenseSplit?
+    /// Položky z účtenky. `nil` = telefon neví, jestli nějaké jsou, prázdné = nejsou.
+    var items: [ExpenseItem]?
 
     init(
         id: UUID = UUID(),
@@ -91,7 +126,8 @@ struct Expense: Identifiable, Codable, Equatable {
         date: Date = Date(),
         isExcludedFromAnalytics: Bool = false,
         isHiddenFromHome: Bool = false,
-        split: ExpenseSplit? = nil
+        split: ExpenseSplit? = nil,
+        items: [ExpenseItem]? = nil
     ) {
         self.id = id
         self.title = title
@@ -103,6 +139,7 @@ struct Expense: Identifiable, Codable, Equatable {
         self.isExcludedFromAnalytics = isExcludedFromAnalytics
         self.isHiddenFromHome = isHiddenFromHome
         self.split = split
+        self.items = items
     }
 
     init(from decoder: Decoder) throws {
@@ -118,6 +155,7 @@ struct Expense: Identifiable, Codable, Equatable {
         isHiddenFromHome = try container.decodeIfPresent(Bool.self, forKey: .isHiddenFromHome) ?? false
         // Nečitelné rozdělení nesmí shodit načtení všech transakcí.
         split = try? container.decodeIfPresent(ExpenseSplit.self, forKey: .split)
+        items = try? container.decodeIfPresent([ExpenseItem].self, forKey: .items)
     }
 }
 

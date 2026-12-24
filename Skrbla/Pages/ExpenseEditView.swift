@@ -59,8 +59,11 @@ struct ExpenseEditView: View {
         expense.amount = amount
         expense.title = expense.category.title(from: expense.title)
         expense.note = expense.note.trimmingCharacters(in: .whitespacesAndNewlines)
-        // Během úprav mohl někdo potvrdit svůj podíl.
-        expense.split = financeStore.expenses.first { $0.id == expense.id }?.split
+        // Během úprav mohl někdo potvrdit svůj podíl nebo dorazit položky z jiného telefonu.
+        if let current = financeStore.expenses.first(where: { $0.id == expense.id }) {
+            expense.split = current.split
+            expense.items = current.items
+        }
         financeStore.updateExpense(expense)
         return expense
     }

@@ -18,6 +18,9 @@ struct FinanceJournal: Codable, Equatable {
     var known: Set<UUID> = []
     /// Záznamy, které server nepřijal. Zůstávají v telefonu, dokud je někdo neupraví.
     var refused: Set<UUID> = []
+    /// Výdaje, jejichž položky z účtenky server zatím neumí uložit. Doposlou se, až to půjde.
+    /// `nil` = fronta ze starší verze, která položky neznala.
+    var itemsWaiting: Set<UUID>? = []
     /// Otisk posledního stavu ze serveru.
     var version: String?
     var syncedAt: Date?
@@ -73,6 +76,8 @@ struct ServerExpense: Decodable {
     var kind: String
     var at: Date
     var excluded: Bool
+    /// Chybí, když je server neumí uložit.
+    var items: [ExpenseItem]?
 
     /// `local` je tentýž záznam v telefonu. Server drží čas na sekundy, přesnější z telefonu zůstane.
     /// Skrytí z Domů, split a kategorii příjmu server nezná, platí ty z telefonu.
@@ -83,7 +88,7 @@ struct ServerExpense: Decodable {
             kind: kind == "income" ? .income : .expense,
             date: local.flatMap { abs($0.date.timeIntervalSince(at)) < 1 ? $0.date : nil } ?? at,
             isExcludedFromAnalytics: excluded, isHiddenFromHome: local?.isHiddenFromHome ?? false,
-            split: local?.split
+            split: local?.split, items: items ?? local?.items
         )
     }
 }
@@ -149,12 +154,23 @@ extension BillingCycle {
 
 extension Expense {
     var serverFields: [String: Any] {
-        [
+        var fields: [String: Any] = [
             "title": title, "amount": amount, "note": note, "category": category.rawValue,
             "kind": kind == .income ? "income" : "expense",
             "date": FinanceDay.string(date), "at": date.formatted(.iso8601),
             "excluded": isExcludedFromAnalytics
         ]
+        // Neznámé položky se neposílají, prázdný seznam by je na serveru smazal.
+        if let items { fields["items"] = kind == .income ? [] : items.map(\.serverFields) }
+        return fields
+    }
+}
+
+extension ExpenseItem {
+    var serverFields: [String: Any] {
+        var fields: [String: Any] = ["raw": raw, "name": name, "quantity": quantity, "total": total, "category": category.rawValue]
+        if let unitPrice { fields["unit_price"] = unitPrice }
+        return fields
     }
 }
 

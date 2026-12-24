@@ -18,6 +18,9 @@ struct ExpenseForm<Amount: View>: View {
     let saveTitle: String
     let savedMessage: String
     let canSave: Bool
+    /// Počet položek z účtenky, bez nich se štítek pod částkou neukáže.
+    let receiptItems: Int
+    let onReceipt: () -> Void
     let onSave: () -> Expense?
     let onClose: () -> Void
     @ViewBuilder let amount: Amount
@@ -41,7 +44,8 @@ struct ExpenseForm<Amount: View>: View {
     init(
         kind: Binding<ExpenseKind>, title: Binding<String>, note: Binding<String>,
         category: Binding<ExpenseCategory>, date: Binding<Date>,
-        saveTitle: String, savedMessage: String, canSave: Bool, onSave: @escaping () -> Expense?, onClose: @escaping () -> Void,
+        saveTitle: String, savedMessage: String, canSave: Bool,
+        receiptItems: Int = 0, onReceipt: @escaping () -> Void = {}, onSave: @escaping () -> Expense?, onClose: @escaping () -> Void,
         @ViewBuilder amount: () -> Amount
     ) {
         _kind = kind
@@ -52,6 +56,8 @@ struct ExpenseForm<Amount: View>: View {
         self.saveTitle = saveTitle
         self.savedMessage = savedMessage
         self.canSave = canSave
+        self.receiptItems = receiptItems
+        self.onReceipt = onReceipt
         self.onSave = onSave
         self.onClose = onClose
         self.amount = amount()
@@ -79,6 +85,11 @@ struct ExpenseForm<Amount: View>: View {
                 amountRow
                     .modifier(FormEntrance(order: 1, isShown: hasAppeared))
                     .padding(.bottom, 8)
+                if receiptItems > 0, kind == .expense {
+                    receiptLink
+                        .padding(.top, -12)
+                        .padding(.bottom, 8)
+                }
                 textCard
                     .modifier(FormEntrance(order: 2, isShown: hasAppeared))
                 ExpenseDateCard(date: $date, isCalendarOpen: $isCalendarOpen, color: category.color)
@@ -175,6 +186,21 @@ struct ExpenseForm<Amount: View>: View {
         .frame(maxWidth: .infinity)
         // Mince letí i před kartami.
         .zIndex(1)
+    }
+
+    private var receiptLink: some View {
+        Button(action: onReceipt) {
+            Label("Účtenka · \(ExpenseItem.countText(receiptItems))", systemImage: "doc.text")
+                .font(.subheadline.weight(.medium))
+                .padding(.horizontal, 14)
+                .frame(minHeight: 44)
+                .background(.primary.opacity(0.1), in: Capsule())
+                .contentShape(Capsule())
+        }
+        .buttonStyle(SkrblaPressStyle())
+        .accessibilityHint("Upraví položky")
+        .modifier(FormEntrance(order: 1, isShown: hasAppeared))
+        .transition(.opacity)
     }
 
     private func save() {

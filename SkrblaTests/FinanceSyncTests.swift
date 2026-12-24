@@ -26,6 +26,8 @@ final class FinanceSyncTests {
         var isOffline = false
         var taken: Set<String> = []
         var invalid: Set<String> = []
+        /// Je na serveru tabulka s položkami účtenek?
+        var hasItems = true
         /// Co se stane v telefonu, než dorazí odpověď.
         var beforeReply: (() -> Void)?
 
@@ -41,7 +43,10 @@ final class FinanceSyncTests {
                     } else if invalid.contains(id) {
                         rejected.append(["id": id, "reason": "invalid"])
                     } else {
-                        records[id] = record["deleted"] == nil ? record : nil
+                        var saved = record
+                        // Bez klíče zůstanou položky, jaké byly. Bez tabulky se ztratí.
+                        if key == "expenses" { saved["items"] = hasItems ? record["items"] ?? records[id]?["items"] ?? [Any]() : nil }
+                        records[id] = record["deleted"] == nil ? saved : nil
                     }
                 }
             }
@@ -54,7 +59,12 @@ final class FinanceSyncTests {
             if body["more"] as? Bool != true {
                 answer["version"] = "v\(requests.count)"
                 // Kategorii příjmu skutečný server nevrací.
-                let shown = expenses.values.map { $0["kind"] as? String == "income" ? $0.filter { $0.key != "category" } : $0 }
+                let shown = expenses.values.map { saved -> [String: Any] in
+                    var saved = saved
+                    if saved["kind"] as? String == "income" { saved["category"] = nil }
+                    if hasItems, saved["items"] == nil { saved["items"] = [Any]() }
+                    return saved
+                }
                 answer["snapshot"] = ["expenses": shown, "subscriptions": Array(subscriptions.values), "budget": budget]
             }
             // Stejná cesta jako u skutečné odpovědi.
@@ -81,7 +91,7 @@ final class FinanceSyncTests {
         lunch.isHiddenFromHome = true
         lunch.split = ExpenseSplit(id: "s", total: 379.8, shares: [SplitShare(person: person, amount: 189.9, state: .accepted)])
         first.addExpense(lunch)
-        let salary = Expense(title: "Výplata", amount: 40_000, category: .entertainment, kind: .income, isExcludedFromAnalytics: true)
+        var salary = Expense(title: "Výplata", amount: 40_000, category: .entertainment, kind: .income, isExcludedFromAnalytics: true)
         first.addExpense(salary)
         first.addSubscription(SubscriptionItem(name: "Voda", amount: 900, cycle: .quarterly, category: .housing, isActive: false, note: "Záloha"))
         first.monthlyBudget = 20_000
@@ -89,6 +99,9 @@ final class FinanceSyncTests {
         await firstSync.sync()
         #expect(first.pendingCount == 0)
         // Co server nezná (skrytí z Domů, split, kategorie příjmu, poznámka předplatného), v telefonu zůstane.
+        // Od serveru už telefon ví, že účtenku nemají.
+        lunch.items = []
+        salary.items = []
         #expect(first.expenses.contains(lunch) && first.expenses.contains(salary))
         #expect(first.subscriptions.first?.note == "Záloha")
 
@@ -108,6 +121,79 @@ final class FinanceSyncTests {
         await secondSync.sync()
         await firstSync.sync()
         #expect(first.expenses.map(\.title) == ["Výplata"])
+    }
+
+    private let bought = [
+        ExpenseItem(raw: "MLEKO POLOT 1L", name: "Mléko polotučné", quantity: 2, unitPrice: 24.9, total: 49.8, category: .food),
+        ExpenseItem(raw: "SLEVA", name: "Sleva", total: -5.5, category: .other)
+    ]
+
+    @Test func receiptItemsAppearOnSecondPhone() async {
+        let server = Server()
+        let (first, firstSync) = phone(server)
+        var shopping = expense("Albert", amount: 44.3)
+        shopping.items = bought
+        first.addExpense(shopping)
+        await firstSync.sync()
+        #expect(first.expenses == [shopping] && first.pendingCount == 0)
+
+        let (second, secondSync) = phone(server)
+        await secondSync.sync()
+        #expect(second.expenses.first?.items == bought && second.pendingCount == 0)
+        second.expenses[0].items = []
+        await secondSync.sync()
+        await firstSync.sync()
+        #expect(first.expenses.first?.items == [])
+    }
+
+    @Test func receiptItemsWaitForServerThatCannotStoreThemYet() async {
+        let server = Server()
+        server.hasItems = false
+        let (store, sync) = phone(server)
+        var shopping = expense("Albert", amount: 44.3)
+        shopping.items = bought
+        store.addExpense(shopping)
+        await sync.sync()
+        #expect(store.pendingCount == 0 && store.expenses.first?.items == bought)
+
+        server.hasItems = true
+        await sync.sync()
+        #expect(store.expenses.first?.items == bought && store.pendingCount == 0)
+        #expect((server.expenses.values.first?["items"] as? [Any])?.count == 2)
+        let requests = server.requests.count
+        await sync.sync()
+        #expect(server.requests.count == requests + 1)
+    }
+
+    @Test func updateFromVersionWithoutItemsKeepsQueueAndAsksForWholeState() async throws {
+        let server = Server()
+        let old = FinanceStore(defaults: defaults)
+        old.open("jana")
+        let sync = FinanceSync(store: old) { try server.reply($0) } account: { "jana" }
+        old.addExpense(expense("Odeslané"))
+        await sync.sync()
+        old.addExpense(expense("Čeká"))
+        // Fronta tak, jak ji uložila starší verze: bez klíče `itemsWaiting`.
+        let key = "Skrbla.sync.jana"
+        var saved = try #require(try JSONSerialization.jsonObject(with: defaults.data(forKey: key)!) as? [String: Any])
+        saved["itemsWaiting"] = nil
+        #expect(saved["version"] != nil)
+        defaults.set(try JSONSerialization.data(withJSONObject: saved), forKey: key)
+
+        let updated = FinanceStore(defaults: defaults)
+        updated.open("jana")
+        #expect(updated.pendingCount == 1 && updated.journal.known.count == 1)
+        #expect(updated.syncBody(FinanceJournal(), more: false)["version"] == nil)
+    }
+
+    @Test func unknownItemsAreNotSent() {
+        #expect(expense("Ručně").serverFields["items"] == nil)
+        var shopping = expense("Albert")
+        shopping.items = []
+        #expect((shopping.serverFields["items"] as? [Any])?.isEmpty == true)
+        shopping.items = bought
+        shopping.kind = .income
+        #expect((shopping.serverFields["items"] as? [Any])?.isEmpty == true)
     }
 
     @Test func offlineChangesSurviveRestart() async {

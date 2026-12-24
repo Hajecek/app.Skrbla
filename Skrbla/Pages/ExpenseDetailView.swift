@@ -17,9 +17,10 @@ struct ExpenseDetailView: View {
     @State private var panel: Panel?
     @State private var isConfirmingDelete = false
     @State private var scrollOffset: CGFloat = 0
+    @State private var showsAllItems = false
 
     private enum Panel: String, Identifiable {
-        case category, edit, related
+        case category, edit, related, receipt
         var id: String { rawValue }
     }
 
@@ -38,6 +39,8 @@ struct ExpenseDetailView: View {
             .sorted { $0.date > $1.date }
     }
 
+    private var items: [ExpenseItem] { expense.kind == .expense ? expense.items ?? [] : [] }
+
     private var showsCompactTitle: Bool { scrollOffset > 120 }
 
     var body: some View {
@@ -48,6 +51,7 @@ struct ExpenseDetailView: View {
                     .padding(.top, 8)
                     .padding(.bottom, 4)
                 if let split = expense.split { splitCard(split) }
+                if !items.isEmpty { itemsCard }
                 if !expense.note.isEmpty { noteCard }
                 accountCard
                 analyticsCard
@@ -76,6 +80,16 @@ struct ExpenseDetailView: View {
                     ExpenseEditView(expense: expense)
                 case .related:
                     RelatedExpensesPanel(title: expense.title, expenses: related) { snapshot = $0 }
+                case .receipt:
+                    // Rozdělený výdaj má v `amount` jen můj podíl, účtenka je na celou částku.
+                    ReceiptScanView(
+                        items: items, expected: expense.split?.total ?? expense.amount, takesReceiptTotal: false, doneTitle: "Uložit položky"
+                    ) { items, _ in
+                        setItems(items)
+                        self.panel = nil
+                    } onClose: {
+                        self.panel = nil
+                    }
                 }
             }
             .presentationDragIndicator(.hidden)
@@ -190,6 +204,11 @@ struct ExpenseDetailView: View {
                 Button { panel = .edit } label: {
                     pill("Upravit", "pencil", isProminent: true)
                 }
+                if expense.kind == .expense, items.isEmpty {
+                    Button { panel = .receipt } label: {
+                        pill("Účtenka", "doc.text.viewfinder")
+                    }
+                }
                 Button(action: repeatExpense) {
                     pill("Zadat znovu", "arrow.clockwise")
                 }
@@ -243,6 +262,40 @@ struct ExpenseDetailView: View {
                 .font(.subheadline)
                 .frame(minHeight: 52)
                 .accessibilityElement(children: .combine)
+            }
+        }
+        .panelCard()
+    }
+
+    private var itemsCard: some View {
+        let limit = 5
+        // Jediný skrytý řádek by zabral stejně místa jako tlačítko.
+        let shown = showsAllItems || items.count <= limit + 1 ? items : Array(items.prefix(limit))
+        return VStack(spacing: 0) {
+            row("Účtenka · \(ExpenseItem.countText(items.count))") {
+                Button { panel = .receipt } label: { link("Upravit", "pencil") }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Upravit položky")
+            }
+            ForEach(Array(shown.enumerated()), id: \.offset) { _, item in
+                Divider()
+                ReceiptItemRow(
+                    name: item.name, detail: item.quantityText, category: item.category,
+                    amount: SkrblaTheme.formatCurrency(item.total)
+                )
+            }
+            if shown.count < items.count {
+                Divider()
+                Button {
+                    withAnimation(.smooth(duration: 0.25)) { showsAllItems = true }
+                } label: {
+                    Text("Zobrazit všech \(items.count)")
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(PanelStyle.link(colorScheme))
+                        .frame(maxWidth: .infinity, minHeight: 48)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
             }
         }
         .panelCard()
@@ -363,6 +416,12 @@ struct ExpenseDetailView: View {
         financeStore.updateExpense(updated)
     }
 
+    private func setItems(_ items: [ExpenseItem]) {
+        var updated = expense
+        updated.items = items
+        financeStore.updateExpense(updated)
+    }
+
     /// Založí stejnou transakci s dnešním datem a rovnou ji ukáže.
     private func repeatExpense() {
         var copy = expense
@@ -370,6 +429,8 @@ struct ExpenseDetailView: View {
         copy.date = Date()
         // Nová platba ještě rozdělená není.
         copy.split = nil
+        // Účtenka patří k původnímu nákupu.
+        copy.items = []
         financeStore.addExpense(copy)
         withAnimation(.smooth) { snapshot = copy }
     }
