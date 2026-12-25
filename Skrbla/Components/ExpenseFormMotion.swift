@@ -137,10 +137,16 @@ struct SnapCarousel<ID: Hashable, Item: View>: View {
                 default: isDragged = false
                 }
             }
-            .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.x / pitch } action: { _, value in
+            // Na šířku začíná posun záporně o okraj u kamery.
+            .onScrollGeometryChange(for: CGFloat.self) { ($0.contentOffset.x + $0.contentInsets.leading) / pitch } action: { _, value in
                 onMove(value)
                 nearest = min(max(Int(value.rounded()), 0), ids.count - 1)
                 if isDragged, ids[nearest] != centered { centered = ids[nearest] }
+            }
+            // Se šířkou se mění okraj před první položkou a systém by o stejný kus posunul i řadu.
+            .onChange(of: geometry.size.width) {
+                guard !isDragged, let index = ids.firstIndex(of: centered) else { return }
+                position.scrollTo(x: CGFloat(index) * pitch)
             }
             .onChange(of: centered) { _, new in
                 guard !isDragged, let index = ids.firstIndex(of: new), index != nearest else { return }

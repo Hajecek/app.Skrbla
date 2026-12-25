@@ -4,6 +4,7 @@
 //
 
 import Foundation
+import SwiftUI
 import Testing
 @testable import Skrbla
 
@@ -74,6 +75,51 @@ struct ExpenseTests {
         #expect(calendar.isDate(moved, inSameDayAs: old))
         #expect(calendar.component(.hour, from: moved) == 12)
         #expect(calendar.component(.minute, from: moved) == 40)
+    }
+
+    /// Pás se při změně šířky nesmí posunout vedle vybraného dne.
+    /// Na šířku navíc zasahuje pod okraj u kamery a hlášená poloha s ním musí počítat.
+    @MainActor
+    @Test(arguments: [0, 3, 60, 74], [0, 62])
+    func carouselKeepsSelectionWhenWidthChanges(selected: Int, inset: Int) async throws {
+        let pitch: CGFloat = 50
+        var moved: CGFloat?
+        let carousel = SnapCarousel(ids: Array(0..<75), centered: .constant(selected), pitch: pitch) { moved = $0 } item: { Text("\($0)") }
+        let host = UIHostingController(rootView: carousel)
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        let root = UIViewController()
+        window.rootViewController = root
+        root.addChild(host)
+        root.view.addSubview(host.view)
+        host.didMove(toParent: root)
+        window.isHidden = false
+        defer { window.isHidden = true }
+
+        func layout(_ width: CGFloat, inset: CGFloat = 0) {
+            host.additionalSafeAreaInsets = UIEdgeInsets(top: 0, left: inset, bottom: 0, right: inset)
+            // Pod okrajem displeje, ať se počítá jen okraj zadaný tady.
+            host.view.frame = CGRect(x: 0, y: 300, width: width, height: 64)
+            host.view.layoutIfNeeded()
+        }
+
+        // Úzké okno vystřídá správné hned, bez čekání. Pak otočení displeje tam a zpět.
+        layout(168)
+        for (width, inset) in [(370, 0), (800, CGFloat(inset)), (370, 0)] as [(CGFloat, CGFloat)] {
+            layout(width, inset: inset)
+            try await Task.sleep(for: .milliseconds(250))
+            let scroll = try #require(Self.scrollView(in: host.view))
+            let offset = scroll.contentOffset.x + scroll.adjustedContentInset.left
+            // Displej na šířku přidá ještě vlastní okraj.
+            #expect(scroll.adjustedContentInset.left >= inset)
+            #expect(abs(offset - CGFloat(selected) * pitch) < 1, "šířka \(width), posun \(offset)")
+            #expect(abs(try #require(moved) - CGFloat(selected)) < 0.02, "šířka \(width), hlášeno \(moved ?? -1)")
+        }
+    }
+
+    @MainActor
+    private static func scrollView(in view: UIView) -> UIScrollView? {
+        (view as? UIScrollView) ?? view.subviews.lazy.compactMap(scrollView).first
     }
 
     @Test func carouselOffersEveryCategoryOnce() {
