@@ -69,7 +69,7 @@ struct SkrblaApp: App {
     private func finishOnboarding() {
         hasCompletedOnboarding = true
         // O oznámení si řekl úvod, tady už se jen přihlásí zařízení, které je má povolené.
-        appDelegate.preparePushNotifications(asksIfNeeded: false)
+        Task { await appDelegate.refreshNotifications() }
     }
 
     /// Obsah a přes něj úvod. Pro obsah je to jen další kryt jako zámek: čeká pod ním hotový,

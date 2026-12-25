@@ -31,16 +31,17 @@ struct SettingsView: View {
     @EnvironmentObject private var appDelegate: AppDelegate
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.openURL) private var openURL
+    @Environment(\.scenePhase) private var scenePhase
     @AppStorage("settings.appearance.mode") private var appearanceRaw: String = AppearanceMode.system.rawValue
-    @AppStorage("settings.notifications.general") private var notificationsGeneral = true
-    /// Kdo úvod přeskočil, toho se na oznámení ještě nikdo nezeptal. Přepínač mu nesmí tvrdit opak.
-    @AppStorage(notificationsEnabledKey) private var notificationsAllowed = false
     @AppStorage(LiveActivityManager.enabledKey) private var liveActivity = true
     @AppStorage(LiveActivityManager.hidesAmountsKey) private var liveActivityHidesAmounts = false
     @State private var budgetText = ""
     @FocusState private var isBudgetFocused: Bool
     @State private var showClearConfirm = false
     @State private var isShowingIntro = false
+    /// Oznámení zakázal systém, přepínač je sám nezapne.
+    @State private var areNotificationsBlocked = false
 
     private var appearance: AppearanceMode {
         AppearanceMode(rawValue: appearanceRaw) ?? .system
@@ -95,21 +96,20 @@ struct SettingsView: View {
 
             Section {
                 Toggle(isOn: Binding(
-                    get: { notificationsGeneral && notificationsAllowed },
-                    set: { enabled in
-                        notificationsGeneral = enabled
-                        if enabled {
-                            appDelegate.requestNotificationPermission()
-                        }
+                    get: { appDelegate.areNotificationsOn },
+                    set: { isOn in
+                        Task { areNotificationsBlocked = await appDelegate.setNotifications(isOn) == .blocked }
                     }
                 )) {
                     Label("Obecná oznámení", systemImage: "bell")
                 }
 
-                Button {
-                    appDelegate.preparePushNotifications()
-                } label: {
-                    Label("Obnovit FCM token", systemImage: "arrow.clockwise")
+                if appDelegate.areNotificationsOn {
+                    Button {
+                        Task { await appDelegate.refreshNotifications() }
+                    } label: {
+                        Label("Obnovit FCM token", systemImage: "arrow.clockwise")
+                    }
                 }
 
                 if let token = appDelegate.fcmToken {
@@ -223,10 +223,18 @@ struct SettingsView: View {
         .tint(SkrblaTheme.limeDeep)
         .scrollContentBackground(.hidden)
         .background(SkrblaTheme.background(colorScheme).ignoresSafeArea())
-        .onAppear {
-            showBudget()
-            // Systémový dotaz sem nevyskočí sám od sebe, řekne si o něj až přepínač.
-            if !isForBudget { appDelegate.preparePushNotifications(asksIfNeeded: false) }
+        .onAppear(perform: showBudget)
+        .task(id: scenePhase) {
+            // Povolení se mohlo změnit v nastavení telefonu. Dotaz sem sám nevyskočí, řekne si o něj až přepínač.
+            if scenePhase == .active, !isForBudget { await appDelegate.refreshNotifications() }
+        }
+        .alert("Oznámení nejsou povolená", isPresented: $areNotificationsBlocked) {
+            Button("Otevřít Nastavení") {
+                if let url = URL(string: UIApplication.openNotificationSettingsURLString) { openURL(url) }
+            }
+            Button("Zrušit", role: .cancel) {}
+        } message: {
+            Text("O nových zprávách a účtech se dozvíš, až Skrble povolíš oznámení.")
         }
         .alert(isOnServer ? "Vymazat data ze všech zařízení?" : "Vymazat data z telefonu?", isPresented: $showClearConfirm) {
             Button(isOnServer ? "Vymazat všude" : "Vymazat", role: .destructive) {

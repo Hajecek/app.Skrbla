@@ -48,7 +48,7 @@ Peníze uletí z výplaty, pizza za 480 Kč ukáže, jak se zapisují, a v půlc
 - Aplikace se ptá, jen když odpověď ještě nezná. Povolené přeskočí, u zakázaného nabídne Nastavení a jde se dál.
 - Kdo okno Face ID zavře nebo ho telefon nepozná, na scéně neuvízne: může jít dál, nebo to zkusit znovu.
 - „Přeskočit“ ukončí celý úvod. Schová se jen ve chvíli, kdy je na obrazovce vysvětlení k oprávnění.
-- Po dokončení nebo přeskočení úvodu se systém na oznámení sám nezeptá, ani při otevření Nastavení. Dnes se ptá hned na Domů. Přepínač v Nastavení ukazuje, jestli jsou oznámení opravdu povolená, a kdo ho zapne, toho se systém zeptá.
+- Po dokončení nebo přeskočení úvodu se systém na oznámení sám nezeptá, ani při otevření Nastavení. Dnes se ptá hned na Domů. Přepínač v Nastavení ukazuje, jestli oznámení opravdu chodí, a kdo ho zapne, toho se systém zeptá. Vypnutí odhlásí telefon od oznámení a zneplatní jeho token, i po restartu. Zapnutí si řekne o nový. Kdo oznámení zakázal v telefonu, toho přepínač pošle do jeho nastavení. Úvod přehraný s vypnutými oznámeními nic neslibuje.
 - Kdo úvod opustí na víc než pět vteřin a cestou se neověří, toho na konci čeká zámek jako kdekoli jinde v aplikaci.
 - Kdo už rozpočet má, tomu ho úvod nepřepíše. Pravítko na něm začíná, i když ze serveru dorazí až během úvodu. Potvrzený se uloží i při odchodu z aplikace.
 - Obsah aplikace čeká hotový už pod úvodem, stejně jako pod zámkem. Jeho stavba zabere hlavní vlákno i na víc než vteřinu a na konci by zastavila vlny. Staví se proto hned po nástupu první scény, kdy je co číst a nic se zrovna nehýbe. Kdo na tlačítko ťukne dřív, tomu se postaví hned a teprve pak se jde dál.

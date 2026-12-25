@@ -49,14 +49,17 @@ extension PermissionDesk {
 
     /// Skutečná oprávnění telefonu.
     static func live(_ appDelegate: AppDelegate) -> PermissionDesk {
-        PermissionDesk(state: { await currentState($0) }) { permission in
+        PermissionDesk(state: { permission in
+            let state = await currentState(permission)
+            // Vypnuté přepínačem v Nastavení Skrbly: systém je povoluje, ale nic nepřijde.
+            guard permission == .notifications, state == .granted else { return state }
+            return appDelegate.wantsNotifications ? .granted : .unavailable
+        }) { permission in
             switch permission {
             case .camera:
                 return await AVCaptureDevice.requestAccess(for: .video) ? .granted : .denied
             case .notifications:
-                return await withCheckedContinuation { answer in
-                    appDelegate.requestNotificationPermission { answer.resume(returning: $0 ? .granted : .denied) }
-                }
+                return await appDelegate.setNotifications(true) == .on ? .granted : .denied
             case .voice:
                 return await VoiceRecorder.requestAccess() == nil ? .granted : .denied
             case .faceID:

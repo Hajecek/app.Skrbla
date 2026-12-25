@@ -486,6 +486,22 @@ struct OnboardingTests {
         }
     }
 
+    /// Oznámení vypnutá přepínačem v Nastavení Skrbly. Systém je sice povoluje, ale nic nepřijde.
+    @Test(arguments: [false, true])
+    func introPromisesNoPingsWhenTheyAreSwitchedOff(isGuest: Bool) async {
+        let desk = Desk(.granted)
+        desk.states[.notifications] = .unavailable
+        let play = await play(desk, isGuest: isGuest)
+        await walk(play, to: .split)
+        while play.action == .show {
+            tap(play)
+            await settle(play)
+        }
+        let text = play.text(daily: 0, topic: nil)
+        #expect(text.contains("vypnutá") && !text.contains("cinknu"), "\(text)")
+        #expect(play.action == .next && play.aside == nil)
+    }
+
     @Test func budgetPicturesFollowTheMoney() {
         typealias Budget = OnboardingStory.Budget
         #expect(Budget.comfort(Budget.range.lowerBound) == 0 && Budget.comfort(Budget.range.upperBound) == 1)

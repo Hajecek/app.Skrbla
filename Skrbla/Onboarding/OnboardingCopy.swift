@@ -106,13 +106,13 @@ extension OnboardingPlay {
             let account = "Dělit účty a psát si můžeš po přihlášení v záložce Zprávy."
             return switch states[.notifications] {
             case .unknown: "\(account) Teď vyskočí dotaz, jestli ti smím posílat oznámení."
-            case .denied: "\(account) Oznámení máš vypnutá."
+            case .denied, .unavailable: "\(account) Oznámení máš vypnutá."
             default: account
             }
         }
         return switch states[.notifications] {
         case .unknown: "\(friend) souhlasí, přátelství žije. Teď vyskočí dotaz na oznámení, ať víš o nových zprávách a účtech."
-        case .denied: "Oznámení máš vypnutá, tak budu zticha. Zprávy a účty na tebe počkají v aplikaci."
+        case .denied, .unavailable: "Oznámení máš vypnutá, tak budu zticha. Zprávy a účty na tebe počkají v aplikaci."
         default: "\(friend) souhlasí, platíš jen \(share). Až ti někdo napíše nebo s tebou rozdělí účet, cinknu."
         }
     }
