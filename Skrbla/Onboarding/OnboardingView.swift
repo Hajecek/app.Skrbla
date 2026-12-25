@@ -2,603 +2,425 @@
 //  OnboardingView.swift
 //  Skrbla
 //
+//  Úvod do aplikace: výplata uletí, jedna pizza projde vším, co Skrbla umí, a cestou si aplikace
+//  řekne o oprávnění přesně tam, kde je vidět, k čemu jsou.
+//  Průběh drží OnboardingPlay, texty OnboardingCopy, obrazy jsou ve složce Scenes.
+//
 
-import LocalAuthentication
 import SwiftUI
-import UserNotifications
 
 struct OnboardingView: View {
-    var onFinish: () -> Void = {}
+    /// První scéna nastoupila. Pod úvodem se teď může stavět aplikace, i když to obraz na chvíli zastaví.
+    var onSettled: () -> Void
+    var onFinish: () -> Void
 
     @EnvironmentObject private var appDelegate: AppDelegate
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @EnvironmentObject private var sessionUnlock: SessionUnlockState
+    @EnvironmentObject private var store: FinanceStore
+    @Environment(\.launchCoverShown) private var isCovered
+    @Environment(\.scenePhase) private var scenePhase
     @Environment(\.colorScheme) private var scheme
-    @State private var step = 0
-    @State private var busy = false
-    @State private var error: String?
-    @State private var biometryVerified = false
+    @Environment(\.openURL) private var openURL
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private var current: OnboardingStep { OnboardingStep(rawValue: step) ?? .welcome }
-    private var biometrySymbol: String {
-        let context = LAContext()
-        _ = context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil)
-        switch context.biometryType {
-        case .touchID: return "touchid"
-        case .opticID: return "opticid"
-        default: return "faceid"
-        }
+    @State private var play: OnboardingPlay
+    @State private var topic: FinaleTopic?
+    @State private var stage = StageFrame()
+    @State private var wordsHeight: CGFloat = 0
+
+    /// Vlny barev přes sebe, spodní se po zakrytí zahodí.
+    @State private var floods = [Flood(id: 0, step: .hello, source: .zero)]
+    @State private var button = CGRect.zero
+    @State private var backSpot = CGPoint.zero
+    /// Odkud vytekla závěrečná vlna s pozadím aplikace.
+    @State private var exit: CGRect?
+    /// Závěrečná vlna už zakryla všechno pod sebou.
+    @State private var isGone = false
+    /// Slova první scény jsou napsaná, může se ukázat tlačítko.
+    @State private var isReady = false
+    /// První scéna se už nehýbe a pod úvodem se staví aplikace.
+    @State private var isSettled = false
+    /// Aplikace pod úvodem stojí a obraz se zase hýbe plynule.
+    @State private var isBuilt = false
+
+    @State private var slots: [OnboardingPlay.Step: CGPoint] = [:]
+    @State private var coins: [Coin] = []
+    @State private var landed: Set<OnboardingPlay.Step> = []
+    @State private var touchdowns = 0
+
+    @AccessibilityFocusState private var isReading: Bool
+
+    /// Souřadnice celé obrazovky.
+    static let space = "onboarding"
+
+    private struct Flood: Identifiable {
+        let id: Int
+        let step: OnboardingPlay.Step
+        let source: CGRect
     }
 
-    private var biometryName: String {
-        switch biometrySymbol {
-        case "touchid": return "Touch ID"
-        case "opticid": return "Optic ID"
-        default: return "Face ID"
-        }
+    private struct Coin: Identifiable {
+        let step: OnboardingPlay.Step
+        let from: CGPoint
+        var id: Int { step.rawValue }
     }
 
-    private var biometryAvailable: Bool {
-        LAContext().canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil)
+    init(isReplay: Bool = false, onSettled: @escaping () -> Void = {}, onFinish: @escaping () -> Void = {}) {
+        self.onSettled = onSettled
+        self.onFinish = onFinish
+        _play = State(initialValue: OnboardingPlay(isGuest: !LocalUser.isServerOwner(FinanceStore.shared.owner), isReplay: isReplay))
+    }
+
+    /// Kolik by s nastavovaným rozpočtem zbývalo na den, počítá se to stejně jako v aplikaci.
+    private var daily: Double {
+        DashboardFinance(
+            expenses: [], activeSubscriptions: [], monthlyBudget: Double(play.budget), monthSpent: store.thisMonthSpent
+        ).safeDaily ?? 0
     }
 
     var body: some View {
-        NavigationStack {
-            VStack(spacing: 0) {
-                progress
-                    .padding(.top, 12)
-                    .padding(.horizontal, 18)
-                ZStack {
-                    page
-                        .id(step)
-                        .transition(pageTransition)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .clipped()
-                actions
-                    .padding(.horizontal, 28)
-                    .padding(.top, 8)
-                    .padding(.bottom, 12)
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background { OnboardingGlow(step: step, reduceMotion: reduceMotion) }
-            .skrblaBackground()
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbarBackground(.hidden, for: .navigationBar)
-            .toolbar {
-                if step > 0 {
-                    ToolbarItem(placement: .topBarLeading) {
-                        Button(action: back) {
-                            Image(systemName: "chevron.backward")
-                                .font(.body.weight(.semibold))
+        GeometryReader { room in
+            let isWide = room.size.width > room.size.height
+            ZStack {
+                // Pod závěrečnou vlnou nesmí nic zbýt, při prolnutí do aplikace by to prosvítalo.
+                if !isGone {
+                    backdrop
+                    VStack(spacing: 0) {
+                        OnboardingBar(
+                            play: play, landed: landed, isTight: room.size.width < 350,
+                            // Přeskočit je naproti šipce zpět, vlna vyteče z něj.
+                            onSkip: { leave(from: CGRect(x: room.size.width - backSpot.x, y: backSpot.y, width: 0, height: 0)) },
+                            onPlaced: { slots[$0] = $1 }, onBackPlaced: { backSpot = $0 }
+                        )
+                        .padding(.horizontal, 16)
+                        let layout = isWide ? AnyLayout(HStackLayout(spacing: 20)) : AnyLayout(VStackLayout(spacing: 12))
+                        layout {
+                            OnboardingStage(play: play, topic: $topic)
+                                .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(Self.space)) } action: { stage.frame = $0 }
+                                .accessibilityElement(children: .contain)
+                            panel(room.size, isWide: isWide)
+                                // Peřina i mince mizí pod slovy, ne přes ně.
+                                .zIndex(1)
                         }
-                        .disabled(busy)
-                        .accessibilityLabel("Zpět")
                     }
+                    // Pod tlačítkem stačí méně místa, než kolik drží dolní okraj displeje.
+                    .padding(.bottom, room.safeAreaInsets.bottom > 20 ? -14 : 4)
+                    flyingCoins
                 }
-                ToolbarItem(placement: .principal) { SkrblaMark(size: 26) }
+                farewell
             }
+            .frame(width: room.size.width, height: room.size.height)
         }
+        .coordinateSpace(.named(Self.space))
+        // Scény mají vlastní pevné barvy, na vzhledu aplikace nezávisí.
+        .environment(\.colorScheme, .light)
+        .statusBarHidden()
+        .persistentSystemOverlays(.hidden)
         .interactiveDismissDisabled()
-        .sensoryFeedback(.selection, trigger: step)
-        .onChange(of: step) { _, new in
-            if OnboardingStep(rawValue: new) != .biometrics { biometryVerified = false }
-        }
+        .modifier(events)
+        .onChange(of: store.monthlyBudget, initial: true) { _, amount in play.learn(stored: OnboardingStory.Budget.whole(amount)) }
+        .onChange(of: isGone) { onFinish() }
     }
 
-    private var pageTransition: AnyTransition {
-        reduceMotion
-            ? .opacity
-            : .asymmetric(
-                insertion: .opacity.combined(with: .offset(x: 36)),
-                removal: .opacity.combined(with: .offset(x: -28))
-            )
-    }
+    // MARK: - Rozložení
 
-    private var progress: some View {
-        HStack(spacing: 6) {
-            ForEach(OnboardingStep.allCases, id: \.rawValue) { item in
-                Capsule()
-                    .fill(item.rawValue <= step ? SkrblaTheme.primary : Color.primary.opacity(0.1))
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 5)
-            }
-        }
-        .frame(maxWidth: 560)
-        .frame(maxWidth: .infinity, alignment: .center)
-        .animation(reduceMotion ? nil : .spring(response: 0.4, dampingFraction: 0.78), value: step)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Průběh úvodu")
-        .accessibilityValue("\(step + 1) / \(OnboardingStep.allCases.count)")
-    }
-
-    private var page: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
-                OnboardingArtwork(step: current, symbol: biometrySymbol, verified: biometryVerified)
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 236)
-                VStack(alignment: .leading, spacing: 14) {
-                    Text(current.title)
-                        .font(.system(size: 34, weight: .bold, design: .rounded))
-                        .tracking(-0.8)
-                        .foregroundStyle(SkrblaTheme.text(scheme))
-                        .fixedSize(horizontal: false, vertical: true)
-                    Text(current.body)
-                        .font(.body)
-                        .foregroundStyle(SkrblaTheme.text(scheme).opacity(0.92))
-                        .lineSpacing(4)
-                        .fixedSize(horizontal: false, vertical: true)
+    private var backdrop: some View {
+        ZStack {
+            ForEach(floods) { flood in
+                FloodLayer(source: flood.source, crest: flood.step.world.base, isInstant: flood.id == 0) { corner in
+                    WorldView(step: flood.step, play: play, stage: StageFrame(frame: stage.frame.offsetBy(dx: -corner.x, dy: -corner.y)))
+                } onCovered: {
+                    floods.removeAll { $0.id < flood.id }
                 }
-                .padding(.top, 8)
-                if current == .welcome { OnboardingFeatureGrid() }
-                if current == .biometrics {
-                    SkrblaStatusBadge(
-                        title: biometryName,
-                        symbol: biometryAvailable ? "checkmark.shield" : "info.circle"
-                    )
-                }
-                if current == .ready { OnboardingRecap() }
-                if let error { SkrblaFailureNote(message: error) }
-            }
-            .padding(.horizontal, 28)
-            .padding(.top, 18)
-            .padding(.bottom, 8)
-            .frame(maxWidth: 520)
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .scrollIndicators(.hidden)
-    }
-
-    private var actions: some View {
-        VStack(spacing: 8) {
-            SkrblaPrimaryButton(
-                title: current.action,
-                symbol: current == .ready ? "checkmark" : "arrow.right",
-                busy: busy,
-                enabled: current != .biometrics || biometryAvailable
-            ) {
-                Task { await primary() }
-            }
-            if current.allowsSkip {
-                Button("Teď ne") { next() }
-                    .font(.subheadline.weight(.medium))
-                    .frame(maxWidth: .infinity, minHeight: 48)
-                    .disabled(busy)
             }
         }
-        .frame(maxWidth: 520)
-        .frame(maxWidth: .infinity)
+        .modifier(ThumpWave(thump: play.thump, stage: stage))
+        .ignoresSafeArea()
     }
 
-    private func back() {
-        guard step > 0, !busy else { return }
-        error = nil
-        move { step -= 1 }
-    }
-
-    private func next() {
-        error = nil
-        let last = OnboardingStep.allCases.count - 1
-        move {
-            if step < last {
-                step += 1
-            } else {
-                onFinish()
-            }
-        }
-    }
-
-    private func move(_ change: () -> Void) {
-        withAnimation(reduceMotion ? nil : .spring(response: 0.5, dampingFraction: 0.86), change)
-    }
-
-    private func primary() async {
-        switch current {
-        case .alerts, .biometrics:
-            await action()
-        default:
-            next()
-        }
-    }
-
-    private func action() async {
-        guard !busy else { return }
-        busy = true
-        let started = step
-        defer { busy = false }
-        do {
-            switch OnboardingStep(rawValue: started) {
-            case .alerts:
-                let granted = try await UNUserNotificationCenter.current()
-                    .requestAuthorization(options: [.alert, .badge, .sound])
-                UserDefaults.standard.set(granted, forKey: "Skrbla.notificationsEnabled")
-                if granted {
-                    appDelegate.preparePushNotifications()
-                }
-            case .biometrics:
-                let context = LAContext()
-                _ = try await context.evaluatePolicy(
-                    .deviceOwnerAuthenticationWithBiometrics,
-                    localizedReason: "Ověř se, ať Skrbla pozná, že jsi to ty."
+    private func panel(_ room: CGSize, isWide: Bool) -> some View {
+        let isRoomy = min(room.width, room.height) > 700, limit = room.height * (isWide ? 0.5 : 0.4), isLong = wordsHeight > limit
+        return VStack(spacing: 10) {
+            // Velké písmo se posouvá, jeviště vedle něj musí zůstat vidět.
+            ScrollView {
+                OnboardingWords(
+                    title: play.title, text: play.text(daily: daily, topic: topic), isTicking: play.step == .budget,
+                    ink: play.step.world.ink, delay: play.move.from == nil ? 0.75 : reduceMotion ? 0.1 : 0.42, isRoomy: isRoomy
                 )
-                UserDefaults.standard.set(true, forKey: "Skrbla.biometricsEnabled")
-                biometryVerified = true
-                UINotificationFeedbackGenerator().notificationOccurred(.success)
-                if !reduceMotion { try? await Task.sleep(for: .milliseconds(450)) }
-            default:
-                break
+                // Pod startovací obrazovkou by se první slova napsala, aniž by je kdo viděl.
+                .id(play.hasBegun)
+                .accessibilityFocused($isReading)
+                .padding(.horizontal, 24)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { wordsHeight = $0 }
             }
-            guard step == started else { return }
-            next()
-        } catch {
-            guard step == started else { return }
-            if let local = error as? LAError, local.code == .userCancel || local.code == .appCancel || local.code == .systemCancel {
-                return
-            }
-            self.error = "Tohle se teď nepovedlo. Můžeš to přeskočit a zapnout později."
-        }
-    }
-}
-
-private enum OnboardingMotion {
-    static var plays: Bool { ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil }
-}
-
-private enum OnboardingStep: Int, CaseIterable {
-    case welcome, expenses, subscriptions, budget, alerts, biometrics, ready
-
-    var title: String {
-        switch self {
-        case .welcome: return "Peníze na jednom místě"
-        case .expenses: return "Výdaj za pár vteřin"
-        case .subscriptions: return "Předplatná pod kontrolou"
-        case .budget: return "Rozpočet, který drží"
-        case .alerts: return "Připomenutí v pravý čas"
-        case .biometrics: return "Odemkni obličejem nebo prstem"
-        case .ready: return "Můžeš začít"
-        }
-    }
-
-    var body: String {
-        switch self {
-        case .welcome:
-            return "Skrbla drží výdaje, předplatná a rozpočet pohromadě. Rychle, přehledně a ve tvém zařízení."
-        case .expenses:
-            return "Zapiš částku ručně, hlasem nebo z účtenky. Kategorie a datum jsou hned v historii."
-        case .subscriptions:
-            return "Uvidíš, co se obnovuje a kolik tě to stojí každý měsíc, než to uteče."
-        case .budget:
-            return "Sleduj, kolik zbývá, a drž měsíční rytmus bez tabulek a složitých nastavení."
-        case .alerts:
-            return "Skrbla tě upozorní na obnovu předplatného a na to, když se blížíš limitu."
-        case .biometrics:
-            return "Při návratu do aplikace ověříme, že jsi to ty. Údaje zůstanou v zařízení."
-        case .ready:
-            return "Účet je připravený. Výdaje, předplatná i rozpočet máš po ruce."
-        }
-    }
-
-    var action: String {
-        switch self {
-        case .welcome, .expenses, .subscriptions, .budget: return "Pokračovat"
-        case .alerts: return "Zapnout upozornění"
-        case .biometrics: return "Zapnout ověření"
-        case .ready: return "Jdeme na to"
-        }
-    }
-
-    var allowsSkip: Bool { self == .alerts || self == .biometrics }
-}
-
-private struct OnboardingArtwork: View {
-    let step: OnboardingStep
-    var symbol: String
-    var verified: Bool
-
-    var body: some View {
-        switch step {
-        case .welcome: WelcomeArt()
-        case .expenses: ExpenseArt()
-        case .subscriptions: SubscriptionArt()
-        case .budget: BudgetArt()
-        case .alerts: AlertArt()
-        case .biometrics: BiometryArt(symbol: symbol, verified: verified)
-        case .ready: ReadyArt()
-        }
-    }
-}
-
-private struct WelcomeArt: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    private var animate: Bool { !reduceMotion && OnboardingMotion.plays }
-
-    var body: some View {
-        TimelineView(.animation(minimumInterval: animate ? 1.0 / 30.0 : 60, paused: !animate)) { timeline in
-            let time = animate ? timeline.date.timeIntervalSinceReferenceDate : 0
-            ZStack {
-                Circle()
-                    .stroke(SkrblaTheme.primary.opacity(0.45), style: StrokeStyle(lineWidth: 1.5, dash: [7, 9]))
-                    .frame(width: 214, height: 214)
-                    .rotationEffect(.degrees(time * 16))
-                Circle()
-                    .stroke(SkrblaTheme.secondary.opacity(0.28), lineWidth: 10)
-                    .frame(width: 176, height: 176)
-                Image(systemName: "creditcard.fill")
-                    .font(.system(size: 54, weight: .semibold))
-                    .foregroundStyle(SkrblaTheme.primary)
-                    .offset(y: sin(time * 1.5) * 7)
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-        }
-        .accessibilityHidden(true)
-    }
-}
-
-private struct ExpenseArt: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var selected = false
-    private let rows = [("Káva", "89 Kč"), ("Jízdenka", "40 Kč"), ("Nákup", "640 Kč")]
-
-    var body: some View {
-        VStack(spacing: 10) {
-            ForEach(Array(rows.enumerated()), id: \.offset) { index, row in
-                let on = selected && index == 2
-                HStack {
-                    Text(row.0).font(.headline)
-                    Spacer()
-                    Text(row.1).font(.headline.monospacedDigit())
-                    Image(systemName: on ? "checkmark.circle.fill" : "circle")
-                        .foregroundStyle(on ? SkrblaTheme.slate : Color.primary.opacity(0.28))
-                }
-                .padding(.horizontal, 16)
-                .frame(maxWidth: .infinity, minHeight: 52)
-                .foregroundStyle(on ? SkrblaTheme.slate : .primary)
-                .background(on ? SkrblaTheme.primary : Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                .scaleEffect(on && !reduceMotion ? 1.03 : 1)
-            }
-        }
-        .padding(.horizontal, 12)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .task {
-            if reduceMotion { selected = true; return }
-            try? await Task.sleep(for: .milliseconds(320))
-            withAnimation(.spring(response: 0.45, dampingFraction: 0.72)) { selected = true }
-        }
-        .accessibilityHidden(true)
-    }
-}
-
-private struct SubscriptionArt: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var shown = false
-    private let items = [("music.note", "Hudba"), ("play.tv", "Video"), ("cloud", "Úložiště")]
-
-    var body: some View {
-        VStack(spacing: 10) {
-            ForEach(Array(items.enumerated()), id: \.offset) { index, item in
-                HStack(spacing: 12) {
-                    Image(systemName: item.0)
-                        .frame(width: 28)
-                        .foregroundStyle(SkrblaTheme.primaryDeep)
-                    Text(item.1).font(.headline)
-                    Spacer()
-                    Text("měsíčně")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                }
-                .padding(.horizontal, 16)
-                .frame(maxWidth: .infinity, minHeight: 52)
-                .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                .opacity(shown || reduceMotion ? 1 : 0)
-                .offset(y: shown || reduceMotion ? 0 : 12)
-                .animation(reduceMotion ? nil : .spring(response: 0.45, dampingFraction: 0.8).delay(Double(index) * 0.08), value: shown)
-            }
-        }
-        .padding(.horizontal, 12)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .task { shown = true }
-        .accessibilityHidden(true)
-    }
-}
-
-private struct BudgetArt: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var lit = 0
-
-    var body: some View {
-        VStack(spacing: 18) {
-            Image(systemName: "chart.bar.fill")
-                .font(.system(size: 48, weight: .semibold))
-                .foregroundStyle(SkrblaTheme.primary)
-                .scaleEffect(lit > 0 ? 1 : 0.86)
-            HStack(spacing: 10) {
-                ForEach(0..<7, id: \.self) { index in
-                    Capsule()
-                        .fill(index < lit ? SkrblaTheme.primary : Color.primary.opacity(0.08))
-                        .frame(width: 16, height: index < lit ? 40 : 26)
+            .contentMargins(.bottom, isLong ? 28 : 0, for: .scrollContent)
+            .scrollBounceBehavior(.basedOnSize)
+            .scrollIndicators(.hidden)
+            // Krátký text se neořezává, písmena nadpisu vyskakují zdola. Dlouhý se dole vytratí, ať nevleze pod tlačítko.
+            .scrollClipDisabled(!isLong)
+            .mask {
+                if isLong {
+                    LinearGradient(stops: [.init(color: .black, location: 0.86), .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom)
+                } else {
+                    Rectangle().padding(-60)
                 }
             }
+            // Místo i pro delší text, ať jeviště při změně slov neposkočí.
+            .frame(height: min(max(wordsHeight, isRoomy ? 200 : 156), limit))
+            .opacity(play.hasBegun ? 1 : 0)
+            OnboardingControls(play: play, home: home, onAct: act, onAside: aside) { button = $0 }
+                .padding(.horizontal, 24)
+                .opacity(isReady ? 1 : 0)
+                .animation(.easeOut(duration: 0.4), value: isReady)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .task {
-            let target = 5
-            if reduceMotion { lit = target; return }
-            for value in 1...target {
-                try? await Task.sleep(for: .milliseconds(140))
-                guard !Task.isCancelled else { return }
-                withAnimation(.spring(response: 0.34, dampingFraction: 0.68)) { lit = value }
-            }
-        }
-        .accessibilityHidden(true)
+        .frame(maxWidth: isWide ? min(isRoomy ? 540 : 460, room.width * 0.48) : 600)
+        .dynamicTypeSize(...DynamicTypeSize.accessibility3)
     }
-}
 
-private struct AlertArt: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var showCard = false
-    private var animate: Bool { !reduceMotion && OnboardingMotion.plays }
+    // MARK: - Mince
 
-    var body: some View {
-        TimelineView(.animation(minimumInterval: animate ? 1.0 / 30.0 : 60, paused: !animate)) { timeline in
-            let wobble = animate ? sin(timeline.date.timeIntervalSinceReferenceDate * 2.6) * 7 : 0
-            VStack(spacing: 16) {
-                Image(systemName: "bell.badge.fill")
-                    .font(.system(size: 56, weight: .light))
-                    .foregroundStyle(SkrblaTheme.primary)
-                    .rotationEffect(.degrees(wobble), anchor: .top)
-                SkrblaCard {
-                    HStack(spacing: 12) {
-                        Image(systemName: "repeat").font(.title3).foregroundStyle(SkrblaTheme.secondary)
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text("Předplatné se obnoví").font(.headline)
-                            Text("Hudba · za 2 dny").font(.caption).foregroundStyle(.secondary)
-                        }
-                    }
-                }
-                .offset(y: showCard || reduceMotion ? 0 : 18)
-                .opacity(showCard || reduceMotion ? 1 : 0)
-            }
-        }
-        .padding(.horizontal, 8)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .task {
-            withAnimation(reduceMotion ? nil : .spring(response: 0.55, dampingFraction: 0.8).delay(0.12)) { showCard = true }
-        }
-        .accessibilityHidden(true)
-    }
-}
-
-private struct BiometryArt: View {
-    var symbol: String
-    var verified: Bool
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    var body: some View {
+    private var flyingCoins: some View {
         ZStack {
-            RoundedRectangle(cornerRadius: 40, style: .continuous)
-                .fill(SkrblaTheme.primary.opacity(0.14))
-                .frame(width: 148, height: 148)
-            Image(systemName: verified ? "checkmark" : symbol)
-                .font(.system(size: verified ? 52 : 62, weight: .light))
-                .foregroundStyle(SkrblaTheme.primary)
-                .contentTransition(.symbolEffect(.replace))
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .animation(reduceMotion ? nil : .spring(response: 0.4, dampingFraction: 0.8), value: verified)
-        .accessibilityHidden(true)
-    }
-}
-
-private struct ReadyArt: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var drawn = false
-
-    var body: some View {
-        ZStack {
-            Circle()
-                .stroke(SkrblaTheme.primary.opacity(0.22), lineWidth: 14)
-                .frame(width: 168, height: 168)
-                .scaleEffect(drawn || reduceMotion ? 1 : 0.7)
-            Circle()
-                .trim(from: 0, to: drawn || reduceMotion ? 1 : 0.08)
-                .stroke(SkrblaTheme.primary, style: StrokeStyle(lineWidth: 8, lineCap: .round))
-                .frame(width: 168, height: 168)
-                .rotationEffect(.degrees(-90))
-            Image(systemName: "checkmark")
-                .font(.system(size: 54, weight: .semibold))
-                .foregroundStyle(SkrblaTheme.primary)
-                .scaleEffect(drawn || reduceMotion ? 1 : 0.4)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .task {
-            withAnimation(reduceMotion ? nil : .spring(response: 0.7, dampingFraction: 0.72)) { drawn = true }
-        }
-        .accessibilityHidden(true)
-    }
-}
-
-private struct OnboardingFeatureGrid: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var shown = false
-    private let items: [(String, String)] = [
-        ("creditcard", "Výdaje"),
-        ("repeat", "Předplatná"),
-        ("chart.pie", "Rozpočet"),
-        ("list.bullet.rectangle", "Historie")
-    ]
-
-    var body: some View {
-        LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
-            ForEach(Array(items.enumerated()), id: \.offset) { index, item in
-                Label(item.1, systemImage: item.0)
-                    .font(.subheadline.weight(.semibold))
-                    .frame(maxWidth: .infinity, minHeight: 46, alignment: .leading)
-                    .padding(.horizontal, 12)
-                    .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                    .opacity(shown || reduceMotion ? 1 : 0)
-                    .offset(y: shown || reduceMotion ? 0 : 12)
-                    .animation(reduceMotion ? nil : .spring(response: 0.45, dampingFraction: 0.8).delay(Double(index) * 0.06), value: shown)
-            }
-        }
-        .task { shown = true }
-    }
-}
-
-private struct OnboardingRecap: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var shown = 0
-    private let items = ["Výdaje", "Předplatná", "Rozpočet", "Historie"]
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            ForEach(Array(items.enumerated()), id: \.offset) { index, key in
-                HStack(spacing: 10) {
-                    Image(systemName: index < shown ? "checkmark.circle.fill" : "circle")
-                        .foregroundStyle(index < shown ? SkrblaTheme.primaryDeep : Color.primary.opacity(0.25))
-                    Text(key).font(.subheadline.weight(.semibold))
+            ForEach(coins) { coin in
+                CoinFlight(from: coin.from, to: slots[coin.step] ?? .zero) {
+                    if play.played.contains(coin.step) { landed.insert(coin.step) }
+                    coins.removeAll { $0.step == coin.step }
                 }
-                .opacity(index < shown || reduceMotion ? 1 : 0.35)
             }
         }
-        .task {
-            if reduceMotion { shown = items.count; return }
-            for value in 1...items.count {
-                try? await Task.sleep(for: .milliseconds(120))
+    }
+
+    private func reward(_ step: OnboardingPlay.Step) {
+        guard !reduceMotion, slots[step] != nil else {
+            landed.insert(step)
+            return
+        }
+        let spot = HostSpot.of(play)
+        coins.append(Coin(step: step, from: stage.point(spot.x, spot.y + spot.size * 0.2)))
+    }
+
+    // MARK: - Konec
+
+    /// Barvy aplikace, do kterých se z úvodu odchází.
+    private var home: OnboardingWorld {
+        OnboardingWorld(base: SkrblaTheme.background(scheme), ink: scheme == .dark ? SkrblaTheme.lime : SkrblaTheme.ink)
+    }
+
+    /// Stejné vlny má domovská obrazovka, po konci úvodu na sebe navážou.
+    @ViewBuilder
+    private var farewell: some View {
+        if let exit {
+            FloodLayer(source: exit, crest: home.base, isInstant: false) { _ in
+                SignalWaveBackground(fillsScreen: true)
+                    .environment(\.colorScheme, scheme)
+            } onCovered: {
+                // Kdo přeskočil hned na začátku, ještě pod sebou aplikaci nemá.
+                onSettled()
+                isGone = true
+            }
+            .ignoresSafeArea()
+        }
+    }
+
+    private func leave(from source: CGRect) {
+        guard exit == nil else { return }
+        saveBudget()
+        // Přehraný úvod se jen zavře, leží nad Nastavením.
+        if play.isReplay { onFinish() } else { exit = source }
+    }
+
+    private func saveBudget() {
+        if let budget = play.savedBudget { store.monthlyBudget = Double(budget) }
+    }
+
+    // MARK: - Akce
+
+    /// První scéna nastoupila a nic se nehýbe, teď se může pod úvodem postavit aplikace.
+    private func settle() async {
+        guard exit == nil else { return }
+        if !isSettled {
+            isSettled = true
+            onSettled()
+        }
+        // Stavba zastaví hlavní vlákno a její první vykreslení někdy hned po ní i obraz. Hotovo je,
+        // až čtvrt vteřiny všechno běží včas. Na zahlceném telefonu se déle nečeká.
+        let clock = ContinuousClock(), deadline = clock.now + .seconds(1.5)
+        var onTime = 0
+        while onTime < 5, clock.now < deadline {
+            let start = clock.now
+            try? await Task.sleep(for: .seconds(0.05))
+            onTime = clock.now - start < .seconds(0.09) ? onTime + 1 : 0
+        }
+        isBuilt = true
+    }
+
+    private func act() {
+        // Kdo ťukne dřív, jde dál až po stavbě, jinak by trefila skok do další scény.
+        guard play.step == .hello, !isBuilt else { return play.act() }
+        Task {
+            await settle()
+            if play.step == .hello { play.act() }
+        }
+    }
+
+    private func aside() {
+        switch play.aside {
+        case .openSettings:
+            if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
+        case .skipBudget: play.skipBudget()
+        case .chaseAgain: play.chaseAgain()
+        case .retry(let permission): Task { await play.ask(permission) }
+        case nil: break
+        }
+    }
+
+    private var events: some ViewModifier {
+        OnboardingEvents(play: play, isCovered: isCovered, scenePhase: scenePhase, touchdowns: touchdowns) {
+            play.desk = .live(appDelegate)
+            await play.refreshPermissions()
+        } onReady: {
+            isReady = true
+        } onSettled: {
+            await settle()
+        } onStep: { step in
+            topic = nil
+            floods.append(Flood(
+                id: (floods.last?.id ?? 0) + 1, step: step, source: play.move.isForward ? button : CGRect(origin: backSpot, size: .zero)
+            ))
+            isReading = true
+        } onAway: {
+            // Na pozadí se aplikace zamkne a přehrávaný úvod zavře, potvrzený rozpočet se nesmí ztratit.
+            saveBudget()
+        } onPlayed: { old, new in
+            // Kdo si rozpočet rozmyslel, minci vrací.
+            landed.subtract(old.subtracting(new))
+            for step in new.subtracting(old) where !landed.contains(step) { reward(step) }
+            // Nápověda po dohrání zmizí, VoiceOver se vrátí k textu, co se stalo.
+            isReading = true
+        } onLanding: {
+            touchdowns += 1
+            play.land()
+        } onFinish: {
+            leave(from: button)
+        } onUnlock: {
+            // Kdo se právě ověřil, nemusí hned po úvodu znovu.
+            sessionUnlock.unlock()
+        }
+    }
+}
+
+/// Reakce na dění v úvodu, oddělené kvůli překladači.
+private struct OnboardingEvents: ViewModifier {
+    let play: OnboardingPlay
+    let isCovered: Bool
+    let scenePhase: ScenePhase
+    let touchdowns: Int
+    let onRefresh: () async -> Void
+    let onReady: () -> Void
+    let onSettled: () async -> Void
+    let onStep: (OnboardingPlay.Step) -> Void
+    let onAway: () -> Void
+    let onPlayed: (Set<OnboardingPlay.Step>, Set<OnboardingPlay.Step>) -> Void
+    let onLanding: () -> Void
+    let onFinish: () -> Void
+    let onUnlock: () -> Void
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func body(content: Content) -> some View {
+        content
+            .task(id: isCovered) {
+                guard !isCovered else { return }
+                // Než se rozplyne obrazovka před úvodem.
+                try? await Task.sleep(for: .seconds(0.35))
                 guard !Task.isCancelled else { return }
-                withAnimation(.spring(response: 0.35, dampingFraction: 0.75)) { shown = value }
+                play.begin()
+                // Maskot doskočí a napíšou se první slova.
+                try? await Task.sleep(for: .seconds(1.1))
+                guard !Task.isCancelled else { return }
+                onReady()
+                // Než naběhne tlačítko.
+                try? await Task.sleep(for: .seconds(0.7))
+                if !Task.isCancelled { await onSettled() }
+            }
+            .task(id: scenePhase) { if scenePhase == .active { await onRefresh() } }
+            .onChange(of: scenePhase) { _, phase in if phase == .background { onAway() } }
+            .task(id: play.move) {
+                guard play.hasBegun, !reduceMotion else { return }
+                let leap = HostLeap(kind: play.move.from == nil ? .fall : .spin, from: play.move.departure, to: HostSpot.of(play))
+                try? await Task.sleep(for: .seconds(leap.touchdown))
+                if !Task.isCancelled { onLanding() }
+            }
+            .onChange(of: play.step) { _, step in onStep(step) }
+            .onChange(of: play.played) { old, new in onPlayed(old, new) }
+            .onChange(of: play.isFinished) { _, isFinished in if isFinished { onFinish() } }
+            .onChange(of: play.states[.faceID]) { _, state in if state == .granted { onUnlock() } }
+            .sensoryFeedback(.impact(weight: .heavy), trigger: touchdowns)
+            .sensoryFeedback(.success, trigger: play.isCelebrating) { _, isCelebrating in isCelebrating }
+            .sensoryFeedback(.error, trigger: play.hasTrouble) { _, hasTrouble in hasTrouble }
+    }
+}
+
+/// Jedna vlna: obsah se odkryje z místa, odkud barva vytekla.
+private struct FloodLayer<Content: View>: View {
+    let source: CGRect
+    /// Barva, jejíž světlejší odstín běží vlně kousek napřed.
+    let crest: Color
+    /// První scéna je na místě hned.
+    let isInstant: Bool
+    /// Dostane, kde v úvodu leží roh displeje. Scéna počítá uvnitř bezpečné oblasti, pozadí přes celý displej.
+    @ViewBuilder let content: (CGPoint) -> Content
+    let onCovered: () -> Void
+
+    @State private var progress = 0.0
+    @State private var lead = 0.0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        GeometryReader { space in
+            let screen = space.frame(in: .named(OnboardingView.space)), source = source.offsetBy(dx: -screen.minX, dy: -screen.minY)
+            ZStack {
+                if !isInstant, !reduceMotion {
+                    crest.mix(with: .white, by: 0.45)
+                        .clipShape(FloodShape(progress: lead, source: source))
+                        // Kde ho dohoní hlavní vlna, už není potřeba.
+                        .opacity(progress < 1 ? 1 : 0)
+                }
+                content(screen.origin)
+                    .clipShape(FloodShape(progress: isInstant || reduceMotion ? 1 : progress, source: source))
+                    .opacity(isInstant || !reduceMotion ? 1 : progress)
+            }
+        }
+        .onAppear {
+            guard !isInstant else { return }
+            withAnimation(.timingCurve(0.4, 0.05, 0.2, 1, duration: 0.7)) { lead = 1 }
+            withAnimation(reduceMotion ? .easeInOut(duration: 0.35) : .timingCurve(0.45, 0.05, 0.25, 1, duration: 0.85)) {
+                progress = 1
+            } completion: {
+                onCovered()
             }
         }
     }
 }
 
-private struct OnboardingGlow: View {
-    var step: Int
-    var reduceMotion: Bool
-    private var animate: Bool { !reduceMotion && OnboardingMotion.plays }
+private struct CoinFlight: View {
+    let from: CGPoint
+    let to: CGPoint
+    let onLanded: () -> Void
+
+    @State private var share = 0.0
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: animate ? 1.0 / 30.0 : 60, paused: !animate)) { timeline in
-            let drift = animate ? sin(timeline.date.timeIntervalSinceReferenceDate / 2.8) * 18 : 0
-            ZStack {
-                Circle()
-                    .fill(SkrblaTheme.primary.opacity(0.22))
-                    .frame(width: 260, height: 260)
-                    .blur(radius: 48)
-                    .offset(x: 130 + drift, y: -230)
-                Circle()
-                    .fill(SkrblaTheme.secondary.opacity(0.16))
-                    .frame(width: 210, height: 210)
-                    .blur(radius: 42)
-                    .offset(x: -150, y: 60 - drift + CGFloat(step * 6))
+        FlyingCoin(share: share, from: from, to: to)
+            .onAppear {
+                withAnimation(.linear(duration: 0.95)) { share = 1 } completion: { onLanded() }
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-        }
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
     }
 }
 
 #Preview {
     OnboardingView()
         .environmentObject(AppDelegate())
+        .environmentObject(SessionUnlockState())
+        .environmentObject(FinanceStore.shared)
 }

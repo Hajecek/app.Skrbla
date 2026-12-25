@@ -20,6 +20,7 @@ struct HomeView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.launchCoverShown) private var launchCoverShown
+    @Environment(\.sessionUnlocked) private var sessionUnlocked
 
     @AppStorage("home.hideBalances") private var hideBalances = false
     @State private var selectedPocket: Int? = 0
@@ -535,7 +536,8 @@ struct HomeView: View {
     private var pageBackground: some View {
         ZStack(alignment: .top) {
             SkrblaTheme.background(colorScheme)
-            SignalWaveBackground(isPaused: backgroundVisibility == 0)
+            // Pod zámkem ani pod úvodem nejsou vidět, zbytečně by se kreslily dvoje.
+            SignalWaveBackground(isPaused: backgroundVisibility == 0 || !sessionUnlocked)
                 .opacity(backgroundVisibility)
             PullGlow(pull: pull)
         }

@@ -55,11 +55,13 @@ struct PrivacyScreen: View {
 }
 
 /// Zlodějíček s maskou přes oči a pruhovaným kulichem.
-private struct ThiefMascot: View {
+struct ThiefMascot: View {
     let size: CGFloat
     let hue: Angle
     /// Kam se dívá.
     let look: CGSize
+    /// Přistižený zlodějíček místo úšklebku vykřikne.
+    var isCaught = false
 
     private static let ink = Color(hex: 0x1E1931)
 
@@ -67,10 +69,14 @@ private struct ThiefMascot: View {
         PlushMascot(size: size, hue: hue) {
             beanie
             mask
-            Smirk()
-                .stroke(Self.ink, style: StrokeStyle(lineWidth: 28, lineCap: .round))
-                .frame(width: 150, height: 40)
-                .offset(y: 180)
+            if isCaught {
+                MascotMouth(feeling: .shocked)
+            } else {
+                Smirk()
+                    .stroke(Self.ink, style: StrokeStyle(lineWidth: 28, lineCap: .round))
+                    .frame(width: 150, height: 40)
+                    .offset(y: 180)
+            }
         }
     }
 
@@ -121,11 +127,13 @@ private struct ThiefMascot: View {
 }
 
 /// Agent z ochranky.
-private struct AgentMascot: View {
+struct AgentMascot: View {
+    var size: CGFloat = 230
+
     private static let ink = Color(hex: 0x1E1931)
 
     var body: some View {
-        PlushMascot(size: 230) {
+        PlushMascot(size: size) {
             earpiece
             glasses
             Smirk()
@@ -263,6 +271,7 @@ struct ShieldShape: Shape {
                 to: CGPoint(x: rect.midX, y: rect.minY),
                 control: CGPoint(x: rect.midX - rect.width * 0.25, y: rect.minY + rect.height * 0.14)
             )
+            path.closeSubpath()
         }
     }
 }

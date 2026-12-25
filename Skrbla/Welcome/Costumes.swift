@@ -41,10 +41,11 @@ private let ink = Color(hex: 0x1E1931)
 /// V klidu se nesmí poznat od obrázku `Mascot`, který ukazuje start aplikace.
 struct PlainMascot: View {
     let size: CGFloat
+    var hue = Angle.zero
     var pose = CostumePose()
 
     var body: some View {
-        PlushMascot(size: size) {
+        PlushMascot(size: size, hue: hue) {
             Group {
                 if pose.feeling == .calm {
                     ForEach([-1.0, 1.0], id: \.self) { side in

@@ -26,6 +26,8 @@ struct SkrblaApp: App {
     @State private var coverID = 0
     /// Uvítací obrazovka zůstává i po přihlášení, dokud se maskoti nedoradují.
     @State private var showsWelcome = false
+    /// Úvod už nastoupil a obsah se pod ním může postavit.
+    @State private var buildsContent = false
     @State private var backgroundedAt: Date?
     /// Aplikace už byla od posledního odemčení aktivní. Face ID ji nechá inactive ještě
     /// chvíli po ověření a kryt by jinak problikl přes právě odemčený obsah.
@@ -44,6 +46,9 @@ struct SkrblaApp: App {
         authState.isLoggedIn && hasCompletedOnboarding && sessionUnlock.needsVerification
     }
 
+    /// Přes všechno ostatní je ještě zámek nebo startovací obrazovka.
+    private var isCovered: Bool { isLocked || showsCover }
+
     /// Zakrývá se už při vytažení do přepínače aplikací, kdy je scéna teprve inactive.
     /// Zámek a úvod obsah kryjí samy a výzva Face ID nad nimi také přepíná na inactive.
     private var needsPrivacyCover: Bool {
@@ -59,6 +64,31 @@ struct SkrblaApp: App {
         }
     }
 
+    /// Domovská obrazovka se po úvodu odkryje stejně jako po odemčení. Kdo ale cestou aplikaci opustil
+    /// a už se neověřil, narazí nejdřív na zámek.
+    private func finishOnboarding() {
+        hasCompletedOnboarding = true
+        // O oznámení si řekl úvod, tady už se jen přihlásí zařízení, které je má povolené.
+        appDelegate.preparePushNotifications(asksIfNeeded: false)
+    }
+
+    /// Obsah a přes něj úvod. Pro obsah je to jen další kryt jako zámek: čeká pod ním hotový,
+    /// ať po posledním ťuknutí není na co čekat, a do odkrytí se nijak neprojeví.
+    @ViewBuilder
+    private var account: some View {
+        if hasCompletedOnboarding || buildsContent {
+            ContentView()
+                .id(authState.accountSwitches)
+                .environment(\.sessionUnlocked, sessionUnlock.isUnlocked && hasCompletedOnboarding)
+                .environment(\.launchCoverShown, isCovered || !hasCompletedOnboarding)
+                .accessibilityHidden(!hasCompletedOnboarding)
+        }
+        if !hasCompletedOnboarding {
+            OnboardingView(onSettled: { buildsContent = true }, onFinish: finishOnboarding)
+                .zIndex(1)
+        }
+    }
+
     var body: some Scene {
         WindowGroup {
             ZStack {
@@ -66,14 +96,8 @@ struct SkrblaApp: App {
                 // Po přihlášení ale až po oslavě na uvítací obrazovce, stavba obsahu by ji zasekla.
                 if !authState.isLoggedIn || showsWelcome {
                     Color.clear
-                } else if !hasCompletedOnboarding {
-                    OnboardingView(onFinish: {
-                        hasCompletedOnboarding = true
-                        appDelegate.preparePushNotifications()
-                    })
                 } else {
-                    ContentView()
-                        .id(authState.accountSwitches)
+                    account
                 }
 
                 if !authState.isLoggedIn || showsWelcome {
@@ -83,7 +107,7 @@ struct SkrblaApp: App {
                         .zIndex(2)
                 }
 
-                if isLocked || showsCover {
+                if isCovered {
                     LaunchView(locked: isLocked, coldStart: !launchFinished) { [coverID] in
                         // Odemknout smí jen obrazovka, která patří k poslednímu zamčení.
                         guard coverID == self.coverID else { return }
@@ -120,7 +144,7 @@ struct SkrblaApp: App {
             .environmentObject(sessionUnlock)
             .environmentObject(FinanceStore.shared)
             .environment(\.sessionUnlocked, sessionUnlock.isUnlocked)
-            .environment(\.launchCoverShown, isLocked || showsCover)
+            .environment(\.launchCoverShown, isCovered)
             .environment(\.pendingAdd, $pendingAdd)
             .environment(\.pendingBudget, $pendingBudget)
             .onAppear {

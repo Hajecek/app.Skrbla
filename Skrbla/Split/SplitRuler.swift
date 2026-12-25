@@ -67,6 +67,8 @@ private struct SplitSnap: ScrollTargetBehavior {
 struct SplitRuler: View {
     let cents: Int
     let scale: SplitScale
+    /// O kolik částku posune plus a minus.
+    let step: Int
     let label: String
     let onChange: (Int) -> Void
 
@@ -77,9 +79,10 @@ struct SplitRuler: View {
 
     static let height: CGFloat = 50
 
-    init(cents: Int, scale: SplitScale, label: String, onChange: @escaping (Int) -> Void) {
+    init(cents: Int, scale: SplitScale, step: Int = 100, label: String, onChange: @escaping (Int) -> Void) {
         self.cents = cents
         self.scale = scale
+        self.step = step
         self.label = label
         self.onChange = onChange
         _offset = State(initialValue: scale.x(cents))
@@ -87,9 +90,9 @@ struct SplitRuler: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            nudge("minus", -100)
+            nudge("minus", -step)
             ruler
-            nudge("plus", 100)
+            nudge("plus", step)
         }
         .frame(height: Self.height)
         .accessibilityElement()

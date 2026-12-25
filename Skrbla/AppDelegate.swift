@@ -12,7 +12,8 @@ import SwiftUI
 import UserNotifications
 
 private let onboardingCompletedKey = "Skrbla.hasCompletedOnboarding"
-private let notificationsEnabledKey = "Skrbla.notificationsEnabled"
+/// Jestli oznámení povolil systém. Dokud se nikdo nezeptal, chybí.
+let notificationsEnabledKey = "Skrbla.notificationsEnabled"
 
 class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate, MessagingDelegate, ObservableObject {
     @Published var fcmToken: String?
@@ -59,7 +60,8 @@ class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDele
         return Auth.auth().canHandle(url)
     }
 
-    func preparePushNotifications(application: UIApplication = .shared) {
+    /// `asksIfNeeded` = kdo se ještě nerozhodl, dostane systémový dotaz.
+    func preparePushNotifications(asksIfNeeded: Bool = true, application: UIApplication = .shared) {
         UNUserNotificationCenter.current().getNotificationSettings { [weak self] settings in
             DispatchQueue.main.async {
                 switch settings.authorizationStatus {
@@ -67,7 +69,7 @@ class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDele
                     UserDefaults.standard.set(true, forKey: notificationsEnabledKey)
                     application.registerForRemoteNotifications()
                 case .notDetermined:
-                    self?.requestNotificationPermission()
+                    if asksIfNeeded { self?.requestNotificationPermission() }
                 case .denied:
                     UserDefaults.standard.set(false, forKey: notificationsEnabledKey)
                 @unknown default:
@@ -193,13 +195,14 @@ class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDele
         }
     }
 
-    func requestNotificationPermission() {
+    func requestNotificationPermission(completion: @escaping (Bool) -> Void = { _ in }) {
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .badge, .sound]) { granted, _ in
             DispatchQueue.main.async {
                 UserDefaults.standard.set(granted, forKey: notificationsEnabledKey)
                 if granted {
                     UIApplication.shared.registerForRemoteNotifications()
                 }
+                completion(granted)
             }
         }
     }

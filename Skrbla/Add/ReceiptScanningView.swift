@@ -156,7 +156,7 @@ struct ReceiptScanningView: View {
 // MARK: - Maskot
 
 /// Náš zelený maskot, kterému svítí brýle.
-private struct ScannerMascot: View {
+struct ScannerMascot: View {
     let size: CGFloat
     let pose: CostumePose
     let light: Color
@@ -208,7 +208,7 @@ private struct ScannerMascot: View {
 // MARK: - Světlo a papír
 
 /// Kužel světla z brýlí k paprsku.
-private struct LightCone: Shape {
+struct LightCone: Shape {
     let source: CGPoint
     /// Šířka u brýlí.
     let opening: CGFloat

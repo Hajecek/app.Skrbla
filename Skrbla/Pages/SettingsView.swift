@@ -33,11 +33,14 @@ struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @AppStorage("settings.appearance.mode") private var appearanceRaw: String = AppearanceMode.system.rawValue
     @AppStorage("settings.notifications.general") private var notificationsGeneral = true
+    /// Kdo úvod přeskočil, toho se na oznámení ještě nikdo nezeptal. Přepínač mu nesmí tvrdit opak.
+    @AppStorage(notificationsEnabledKey) private var notificationsAllowed = false
     @AppStorage(LiveActivityManager.enabledKey) private var liveActivity = true
     @AppStorage(LiveActivityManager.hidesAmountsKey) private var liveActivityHidesAmounts = false
     @State private var budgetText = ""
     @FocusState private var isBudgetFocused: Bool
     @State private var showClearConfirm = false
+    @State private var isShowingIntro = false
 
     private var appearance: AppearanceMode {
         AppearanceMode(rawValue: appearanceRaw) ?? .system
@@ -92,7 +95,7 @@ struct SettingsView: View {
 
             Section {
                 Toggle(isOn: Binding(
-                    get: { notificationsGeneral },
+                    get: { notificationsGeneral && notificationsAllowed },
                     set: { enabled in
                         notificationsGeneral = enabled
                         if enabled {
@@ -207,9 +210,13 @@ struct SettingsView: View {
             Section {
                 LabeledContent("Aplikace", value: "Skrbla")
                 LabeledContent("", value: appVersion)
+                Button("Přehrát úvod znovu") { isShowingIntro = true }
             } header: {
                 Text("O aplikaci")
             }
+        }
+        .fullScreenCover(isPresented: $isShowingIntro, onDismiss: showBudget) {
+            OnboardingView(isReplay: true, onFinish: { isShowingIntro = false }).hiddenWhenLocked()
         }
         .navigationTitle("Nastavení")
         .navigationBarTitleDisplayMode(.large)
@@ -217,10 +224,9 @@ struct SettingsView: View {
         .scrollContentBackground(.hidden)
         .background(SkrblaTheme.background(colorScheme).ignoresSafeArea())
         .onAppear {
-            budgetText = String(format: "%.0f", financeStore.monthlyBudget)
-            guard isForBudget else { return appDelegate.preparePushNotifications() }
-            // Nula by se do nového čísla připletla.
-            if financeStore.monthlyBudget == 0 { budgetText = "" }
+            showBudget()
+            // Systémový dotaz sem nevyskočí sám od sebe, řekne si o něj až přepínač.
+            if !isForBudget { appDelegate.preparePushNotifications(asksIfNeeded: false) }
         }
         .alert(isOnServer ? "Vymazat data ze všech zařízení?" : "Vymazat data z telefonu?", isPresented: $showClearConfirm) {
             Button(isOnServer ? "Vymazat všude" : "Vymazat", role: .destructive) {
@@ -232,6 +238,13 @@ struct SettingsView: View {
                 ? "Všechny výdaje, příjmy, předplatná i rozpočet zmizí z tohoto telefonu, ze serveru, z webu i ze všech ostatních zařízení. Týká se to i předplatných zadaných na webu. Pohyby stažené z banky zůstanou. Nejde to vrátit."
                 : "Výdaje, předplatná a rozpočet zmizí z tohoto telefonu. Nejde to vrátit.")
         }
+    }
+
+    /// Rozpočet se dá změnit i v přehraném úvodu.
+    private func showBudget() {
+        budgetText = String(format: "%.0f", financeStore.monthlyBudget)
+        // Nula by se do nového čísla připletla.
+        if isForBudget, financeStore.monthlyBudget == 0 { budgetText = "" }
     }
 
     private var isOnServer: Bool { LocalUser.isServerOwner(financeStore.owner) }
@@ -255,7 +268,7 @@ struct SettingsView: View {
     }
 
     private func testDataChanged() {
-        budgetText = String(format: "%.0f", financeStore.monthlyBudget)
+        showBudget()
         UINotificationFeedbackGenerator().notificationOccurred(.success)
     }
     #endif
