@@ -181,11 +181,13 @@ struct SkrblaApp: App {
                         backgroundedAt = nil
                         wasActiveSinceUnlock = true
                         FinanceSync.shared.syncSoon()
+                        appDelegate.retryTokenDrop()
                     }
                 default:
                     break
                 }
             }
+            .onChange(of: authState.currentUser?.owner) { appDelegate.accountChanged() }
             .task(id: [appDelegate.fcmToken, serverSession.user?.id]) {
                 await serverSession.registerPush(appDelegate.fcmToken)
             }

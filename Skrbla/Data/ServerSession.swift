@@ -90,7 +90,7 @@ final class ServerSession: ObservableObject {
         }
     }
     /// Souběžné požadavky čekají na jedno obnovení, starý token platí jen jednou.
-    private var refreshing: Task<Void, Error>?
+    private var refreshing: Task<Stored, Error>?
     private var registeredPush: String?
     private let http: URLSession
     /// Přílohy: na pomalé síti smí být delší ticho.
@@ -139,11 +139,21 @@ final class ServerSession: ObservableObject {
     }
 
     func logOut() {
-        let token = stored?.accessToken
+        let old = stored
+        let renewal = refreshing
         end()
-        guard let token else { return }
-        // Nejlepší snaha: server zruší token a přestane na tohle zařízení posílat pushe.
-        Task { _ = try? await perform("POST", "auth/logout", query: [:], body: nil, token: token) }
+        guard let old else { return }
+        // Nejlepší snaha: server zruší token a přestane na tohle zařízení posílat pushe. Kdyby se to
+        // nedozvěděl, od oznámení se telefon odhlásí i sám (`AppDelegate.accountChanged`).
+        Task {
+            _ = try? await Self.renewing(old.accessToken) { token in
+                try await perform("POST", "auth/logout", query: [:], body: nil, token: token)
+            } renew: {
+                // Obnovení, které už běželo, starý token spotřebovalo.
+                if let renewal { return try await renewal.value.accessToken }
+                return try await renew(old).accessToken
+            }
+        }
     }
 
     private func end() {
@@ -253,12 +263,21 @@ final class ServerSession: ObservableObject {
 
     private func authorized(_ call: (_ token: String) async throws -> Data) async throws -> Data {
         guard let session = stored else { throw ServerError.signedOut }
-        do {
-            return try await call(session.accessToken)
-        } catch let error as ServerError where error.status == 401 {
+        return try await Self.renewing(session.accessToken, call: call) {
             try await refresh(replacing: session)
             guard let renewed = stored, renewed.user.id == session.user.id else { throw ServerError.signedOut }
-            return try await call(renewed.accessToken)
+            return renewed.accessToken
+        }
+    }
+
+    /// Zavolá server a po vypršelém přihlášení to jednou zkusí znovu s čerstvým.
+    static func renewing<Answer>(
+        _ token: String, call: (_ token: String) async throws -> Answer, renew: () async throws -> String
+    ) async throws -> Answer {
+        do {
+            return try await call(token)
+        } catch let error as ServerError where error.status == 401 {
+            return try await call(renew())
         }
     }
 
@@ -296,21 +315,25 @@ final class ServerSession: ObservableObject {
     private func refresh(replacing old: Stored) async throws {
         // Obnovil ho už jiný požadavek.
         guard stored?.accessToken == old.accessToken else { return }
-        if let refreshing { return try await refreshing.value }
+        if let refreshing { return _ = try await refreshing.value }
         let task = Task { @MainActor in
             defer { refreshing = nil }
             do {
-                let data = try await perform("POST", "auth/refresh", query: [:], body: ["refresh_token": old.refreshToken], token: nil)
-                let renewed = try decodeAuth(data)
+                let renewed = try await renew(old)
                 // Mezitím se uživatel mohl odhlásit.
                 if stored?.accessToken == old.accessToken { stored = renewed }
+                return renewed
             } catch let error as ServerError where error.status == 401 {
                 if stored?.accessToken == old.accessToken { end() }
                 throw ServerError.signedOut
             }
         }
         refreshing = task
-        try await task.value
+        _ = try await task.value
+    }
+
+    private func renew(_ old: Stored) async throws -> Stored {
+        try decodeAuth(await perform("POST", "auth/refresh", query: [:], body: ["refresh_token": old.refreshToken], token: nil))
     }
 
     private func perform(
