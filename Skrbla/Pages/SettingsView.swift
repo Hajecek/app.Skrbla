@@ -22,16 +22,21 @@ private enum AppearanceMode: String, CaseIterable, Identifiable {
 }
 
 struct SettingsView: View {
+    /// Panel otevřený jen kvůli rozpočtu: začne v jeho poli a po uložení se zavře.
+    var isForBudget = false
+
     @EnvironmentObject private var financeStore: FinanceStore
     @ObservedObject private var financeSync = FinanceSync.shared
     @ObservedObject private var serverSession = ServerSession.shared
     @EnvironmentObject private var appDelegate: AppDelegate
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.dismiss) private var dismiss
     @AppStorage("settings.appearance.mode") private var appearanceRaw: String = AppearanceMode.system.rawValue
     @AppStorage("settings.notifications.general") private var notificationsGeneral = true
     @AppStorage(LiveActivityManager.enabledKey) private var liveActivity = true
     @AppStorage(LiveActivityManager.hidesAmountsKey) private var liveActivityHidesAmounts = false
     @State private var budgetText = ""
+    @FocusState private var isBudgetFocused: Bool
     @State private var showClearConfirm = false
 
     private var appearance: AppearanceMode {
@@ -45,6 +50,28 @@ struct SettingsView: View {
     }
 
     var body: some View {
+        ScrollViewReader { scroll in
+            form
+                .task {
+                    guard isForBudget else { return }
+                    // Dokud řádek není na displeji, neexistuje a kurzor by se neměl kam dát.
+                    scroll.scrollTo(Self.budgetRow, anchor: .center)
+                    try? await Task.sleep(for: .milliseconds(400))
+                    isBudgetFocused = true
+                }
+        }
+        .toolbar {
+            if isForBudget {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Zavřít", systemImage: "xmark") { dismiss() }
+                }
+            }
+        }
+    }
+
+    private static let budgetRow = "budget"
+
+    private var form: some View {
         Form {
             Section {
                 Picker(
@@ -131,11 +158,14 @@ struct SettingsView: View {
             Section {
                 TextField("Měsíční rozpočet (Kč)", text: $budgetText)
                     .keyboardType(.decimalPad)
+                    .focused($isBudgetFocused)
+                    .id(Self.budgetRow)
                 Button("Uložit rozpočet") {
                     let normalized = budgetText.replacingOccurrences(of: ",", with: ".")
                     if let value = Double(normalized), value > 0 {
                         financeStore.monthlyBudget = value
                         UINotificationFeedbackGenerator().notificationOccurred(.success)
+                        if isForBudget { dismiss() }
                     }
                 }
             } header: {
@@ -188,7 +218,9 @@ struct SettingsView: View {
         .background(SkrblaTheme.background(colorScheme).ignoresSafeArea())
         .onAppear {
             budgetText = String(format: "%.0f", financeStore.monthlyBudget)
-            appDelegate.preparePushNotifications()
+            guard isForBudget else { return appDelegate.preparePushNotifications() }
+            // Nula by se do nového čísla připletla.
+            if financeStore.monthlyBudget == 0 { budgetText = "" }
         }
         .alert(isOnServer ? "Vymazat data ze všech zařízení?" : "Vymazat data z telefonu?", isPresented: $showClearConfirm) {
             Button(isOnServer ? "Vymazat všude" : "Vymazat", role: .destructive) {

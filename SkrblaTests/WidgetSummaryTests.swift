@@ -110,11 +110,21 @@ struct WidgetSummaryTests {
         let date = Self.date(11, 15, 12)
         var day = WidgetSummary.Day(start: date, spent: 10, limit: nil, monthSpent: 10)
         #expect(MascotMood(day: day, monthlyBudget: 0, date: date) == .noBudget)
+        // Na rozpočet čeká i v noci.
+        #expect(MascotMood(day: day, monthlyBudget: 0, date: Self.date(11, 15, 23)) == .noBudget)
         day.limit = 0
         #expect(MascotMood(day: day, monthlyBudget: 10, date: date) == .over)
         day.spent = 0
         #expect(MascotMood(day: day, monthlyBudget: 10, date: date) == .broke)
         #expect(MascotMood(day: nil, monthlyBudget: 10, date: date) == .away)
+    }
+
+    @Test func waitingMascotAsksForBudget() {
+        let lines = (0..<24).map { MascotMood.noBudget.line(at: Self.date(11, 15, $0)) }
+        #expect(Set(lines).count == 3)
+        // Smutný maskot se po ťuknutí nesměje.
+        #expect(MascotMood.noBudget.pokedLine.contains("rozpočet"))
+        #expect(MascotMood.chill.pokedLine != MascotMood.noBudget.pokedLine)
     }
 
     @Test func survivesSharedStorage() {

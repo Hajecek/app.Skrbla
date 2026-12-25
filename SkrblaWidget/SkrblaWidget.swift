@@ -22,7 +22,7 @@ struct SummaryEntry: TimelineEntry {
     var day: WidgetSummary.Day? { summary?.day(at: date) }
     var monthlyBudget: Double { summary?.monthlyBudget ?? 0 }
     var mood: MascotMood { MascotMood(day: day, monthlyBudget: monthlyBudget, date: date) }
-    var line: String { isPoked ? "Hihi, to lechtá!" : mood.line(at: date) }
+    var line: String { isPoked ? mood.pokedLine : mood.line(at: date) }
 
     /// Ukázka pro galerii widgetů.
     static let sample = preview(spent: 254, limit: 620, monthSpent: 12_400)
@@ -127,8 +127,16 @@ struct MascotCard: View {
 
     var body: some View {
         GeometryReader { proxy in
-            let spot = MascotLayout.center(in: proxy.size)
+            let isWaiting = entry.mood == .noBudget
+            let spot = isWaiting ? MascotLayout.seat(in: proxy.size) : MascotLayout.center(in: proxy.size)
             ZStack(alignment: .topLeading) {
+                if isWaiting {
+                    let slot = MascotLayout.slot(in: proxy.size)
+                    BudgetSlot(isCaretVisible: entry.frame.isMultiple(of: 2), showsCurrency: family != .systemSmall, height: slot.height)
+                        .frame(width: slot.width, height: slot.height)
+                        .position(x: slot.midX, y: slot.midY)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
                 Button(intent: PokeMascotIntent()) {
                     MascotCharacter(mood: entry.mood, frame: entry.frame, size: spot.size)
                         // Po ťuknutí nadskočí.
@@ -144,7 +152,7 @@ struct MascotCard: View {
                 .position(x: spot.x, y: spot.y)
 
                 texts
-                    .foregroundStyle(.white)
+                    .foregroundStyle(entry.mood.textColor)
                     .padding(16)
                     .frame(width: proxy.size.width, height: proxy.size.height, alignment: .topLeading)
                     .allowsHitTesting(false)
@@ -156,7 +164,7 @@ struct MascotCard: View {
     private var texts: some View {
         switch family {
         case .systemSmall:
-            headline(numberSize: 27)
+            headline(numberSize: entry.mood == .noBudget ? 24 : 27)
         case .systemMedium:
             VStack(alignment: .leading, spacing: 0) {
                 headline(numberSize: 32)
@@ -222,6 +230,44 @@ struct MascotCard: View {
         }
         .lineLimit(1)
         .accessibilityElement(children: .combine)
+    }
+}
+
+/// Prázdné políčko, které čeká na vyplnění. Kurzor v něm mezi snímky bliká.
+private struct BudgetSlot: View {
+    let isCaretVisible: Bool
+    /// Na malé velikosti by měnu zakryly maskotovy nohy.
+    let showsCurrency: Bool
+    let height: CGFloat
+    @Environment(\.widgetRenderingMode) private var renderingMode
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: min(height * 0.36, 18), style: .continuous)
+        let ink = MascotMood.noBudget.textColor
+        HStack(spacing: height * 0.16) {
+            Text("Rozpočet")
+                .font(.system(size: height * 0.32, weight: .bold, design: .rounded))
+            Capsule()
+                .frame(width: 2.5, height: height * 0.46)
+                .opacity(isCaretVisible ? 1 : 0.15)
+            Spacer(minLength: 0)
+            if showsCurrency {
+                Text("Kč")
+                    .font(.system(size: height * 0.36, weight: .heavy, design: .rounded))
+                    .opacity(0.45)
+            }
+        }
+        .lineLimit(1)
+        .foregroundStyle(ink)
+        .padding(.horizontal, height * 0.32)
+        .frame(maxHeight: .infinity)
+        // Tónovaná plocha zná jen průhlednost, na plné bílé by text zmizel.
+        .background(.white.opacity(renderingMode == .fullColor ? 0.92 : 0.16), in: shape)
+        .overlay {
+            shape.strokeBorder(ink.opacity(0.45), style: StrokeStyle(lineWidth: 1.5, dash: [5, 4]))
+        }
+        .accessibilityElement()
+        .accessibilityLabel("Rozpočet není vyplněný")
     }
 }
 
@@ -375,6 +421,8 @@ struct SkrblaWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: WidgetSummary.widgetKind, provider: SummaryProvider()) { entry in
             SkrblaWidgetEntryView(entry: entry)
+                // Bez rozpočtu vede celý widget k jeho vyplnění, malý ani jinak odkaz mít neumí.
+                .widgetURL(entry.mood == .noBudget ? SkrblaLink.budget : nil)
                 .containerBackground(for: .widget) { MascotScene(mood: entry.mood, frame: entry.frame) }
         }
         .configurationDisplayName("Denní limit")

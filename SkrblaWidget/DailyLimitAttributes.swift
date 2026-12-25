@@ -74,4 +74,5 @@ struct DailyLimitAttributes: ActivityAttributes {
 enum SkrblaLink {
     static let home = URL(string: "skrbla://home")!
     static let add = URL(string: "skrbla://add")!
+    static let budget = URL(string: "skrbla://budget")!
 }

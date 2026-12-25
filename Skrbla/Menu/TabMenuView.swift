@@ -46,6 +46,9 @@ private struct PendingAddKey: EnvironmentKey {
 }
 
 extension EnvironmentValues {
+    /// Vyplnění rozpočtu vyžádané mimo aplikaci.
+    @Entry var pendingBudget: Binding<Bool> = .constant(false)
+
     /// Přidání vyžádané mimo aplikaci.
     var pendingAdd: Binding<Bool> {
         get { self[PendingAddKey.self] }
@@ -67,6 +70,7 @@ struct TabMenuView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.pendingAdd) private var pendingAdd
+    @Environment(\.pendingBudget) private var pendingBudget
     @Environment(\.launchCoverShown) private var launchCoverShown
     @State private var selectedTab: AppTab = .home
     @State private var addingKind: ExpenseKind?
@@ -100,6 +104,9 @@ struct TabMenuView: View {
     @State private var messagesStackID = 0
     @State private var messagesPath: [ChatPerson] = []
     @State private var isShowingSubscriptions = false
+    @State private var isShowingBudget = false
+    /// Až do úplného zavření panelu, klávesnice mizí spolu s ním.
+    @State private var isBudgetCovering = false
     @Environment(\.scenePhase) private var scenePhase
 
     // Rozdělené, jinak to překladač nestihne zkontrolovat.
@@ -125,7 +132,19 @@ struct TabMenuView: View {
                 openedExpense = nil
                 closeSplit()
                 isShowingSubscriptions = false
+                isShowingBudget = false
                 openAdd(.expense)
+            }
+            // Z prázdného políčka ve widgetu. Rozepsané přidání pod panelem zůstane.
+            // Odkaz dorazí ještě před zamčením a to by panel zavřelo, proto se čeká i na aktivní scénu.
+            .onChange(of: pendingBudget.wrappedValue && !launchCoverShown && scenePhase == .active, initial: true) { _, isReady in
+                guard isReady else { return }
+                pendingBudget.wrappedValue = false
+                openedExpense = nil
+                closeSplit()
+                isShowingSubscriptions = false
+                isShowingBudget = true
+                isBudgetCovering = true
             }
             // Klepnutí na oznámení o zprávě, také až po odemčení.
             .onChange(of: chatStore.pendingPerson != nil && !launchCoverShown, initial: true) { _, isReady in
@@ -135,6 +154,7 @@ struct TabMenuView: View {
                 openedExpense = nil
                 closeSplit()
                 isShowingSubscriptions = false
+                isShowingBudget = false
                 overlay = nil
                 closeAdd()
                 // Obrazovky překryté jinou se nepřekreslují, záložka se proto postaví znovu.
@@ -223,7 +243,8 @@ struct TabMenuView: View {
                         .id(addSession)
                 }
             }
-            .ignoresSafeArea(.container)
+            // Klávesnice panelu s rozpočtem by rozepsané přidání pod ním vysunula pod hodiny.
+            .ignoresSafeArea(isBudgetCovering ? .all : .container)
             // Po otočení je plus jinde a okraje jsou jiné.
             .onChange(of: screen) {
                 if addingKind != nil { plusOrigin = .current(icon: Self.addIcon) }
@@ -252,6 +273,9 @@ struct TabMenuView: View {
         // Nativní panel leží nad zámkem aplikace, proto má obsah `hiddenWhenLocked()`.
         .sheet(item: $openedExpense) { ExpenseDetailView(expense: $0) }
         .sheet(isPresented: $isShowingSubscriptions) { SubscriptionView().hiddenWhenLocked() }
+        .sheet(isPresented: $isShowingBudget, onDismiss: { isBudgetCovering = false }) {
+            NavigationStack { SettingsView(isForBudget: true) }.hiddenWhenLocked()
+        }
         .onChange(of: selectedTab) { isTabBarCollapsed = false }
         .animation(.homeOverlay, value: overlay)
         .background {

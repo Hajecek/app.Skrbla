@@ -19,6 +19,7 @@ enum MascotMood: String, CaseIterable {
     /// Došel celý měsíční rozpočet, ale dnes se limit nepřekročil.
     case broke
     case asleep
+    /// Bez rozpočtu není limit. Maskot sedí a čeká, až ho někdo vyplní, i v noci.
     case noBudget
     /// Widget nemá čísla.
     case away
@@ -51,10 +52,13 @@ enum MascotMood: String, CaseIterable {
         case .over: ["Kdo to utratil?!", "Zavři tu peněženku!", "Hoří nám limit!"]
         case .broke: ["Zbyl nám jen mol", "Rozpočet je pryč", "Přežijeme to?"]
         case .asleep: ["Dobrou noc", "Obchody spí taky", "Zzz…"]
-        case .noBudget: ["Nastav mi rozpočet", "Kolik smíme utratit?", "Jaký máme plán?"]
+        case .noBudget: ["Čekám na rozpočet…", "Vyplníš mi rozpočet?", "Pořád tu sedím…"]
         case .away: ["Chybí mi čísla", "Dlouho jsme se neviděli", "Ukaž mi čísla"]
         }
     }
+
+    /// Hláška po ťuknutí.
+    var pokedLine: String { self == .noBudget ? "Radši vyplň rozpočet…" : "Hihi, to lechtá!" }
 
     /// Hláška se během dne střídá po dvou hodinách.
     func line(at date: Date) -> String {

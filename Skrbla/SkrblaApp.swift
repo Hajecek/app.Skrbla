@@ -32,6 +32,8 @@ struct SkrblaApp: App {
     @State private var wasActiveSinceUnlock = false
     /// Přidání vyžádané z ovládacího prvku nebo živé aktivity, čeká na odemčení.
     @State private var pendingAdd = false
+    /// Vyplnění rozpočtu vyžádané z widgetu, také čeká na odemčení.
+    @State private var pendingBudget = false
     @Environment(\.scenePhase) private var scenePhase
 
     /// Po kolika sekundách na pozadí se aplikace zamkne.
@@ -106,6 +108,10 @@ struct SkrblaApp: App {
                     pendingAdd = true
                     return
                 }
+                if url == SkrblaLink.budget {
+                    pendingBudget = true
+                    return
+                }
                 guard FirebaseApp.app() != nil else { return }
                 _ = Auth.auth().canHandle(url)
             }
@@ -116,6 +122,7 @@ struct SkrblaApp: App {
             .environment(\.sessionUnlocked, sessionUnlock.isUnlocked)
             .environment(\.launchCoverShown, isLocked || showsCover)
             .environment(\.pendingAdd, $pendingAdd)
+            .environment(\.pendingBudget, $pendingBudget)
             .onAppear {
                 if !authState.isLoggedIn { sessionUnlock.lock(needsVerification: false) }
                 LiveActivityManager.shared.start(store: .shared, isSignedIn: authState.isLoggedIn)

@@ -8,7 +8,8 @@
 import SwiftUI
 
 extension MascotMood {
-    /// Barvy shora dolů. Horní část nese bílý text, proto je vždycky dost sytá.
+    /// Barvy shora dolů. Horní část nese bílý text, proto je dost sytá.
+    /// Jen bez rozpočtu je celý widget vybledlý a text tmavý, ať je na první pohled poznat, že něco chybí.
     var skyColors: [Color] {
         switch self {
         case .fresh: [Color(hex: 0x00857A), Color(hex: 0x27AE94)]
@@ -18,10 +19,12 @@ extension MascotMood {
         case .over: [Color(hex: 0x6E0A1E), Color(hex: 0xD3203A)]
         case .broke: [Color(hex: 0x23262E), Color(hex: 0x4A505E)]
         case .asleep: [Color(hex: 0x0D1240), Color(hex: 0x2B3A94)]
-        case .noBudget: [Color(hex: 0xA5218C), Color(hex: 0xEC62C4)]
+        case .noBudget: [Color(hex: 0xE6EFF9), Color(hex: 0x9DB8D8)]
         case .away: [Color(hex: 0x0F6A45), Color(hex: 0x39B878)]
         }
     }
+
+    var textColor: Color { self == .noBudget ? Color(hex: 0x22304A) : .white }
 }
 
 struct MascotScene: View {
@@ -52,7 +55,7 @@ struct MascotScene: View {
         case .over: flames(size)
         case .broke: spotlight(size)
         case .asleep: night(size)
-        case .noBudget: bubbles(size)
+        case .noBudget: rain(size)
         case .away: hills(size, Color(hex: 0x0B5638))
         }
     }
@@ -196,15 +199,46 @@ struct MascotScene: View {
         }
     }
 
-    private func bubbles(_ size: CGSize) -> some View {
-        let spots: [(CGFloat, CGFloat, CGFloat)] = [(0.06, 0.66, 44), (0.95, 0.2, 60), (0.5, 0.95, 36), (0.4, 0.5, 18)]
-        return ForEach(spots.indices, id: \.self) { index in
-            let spot = spots[index]
-            Circle()
-                .fill(.white.opacity(0.12))
-                .frame(width: spot.2, height: spot.2)
-                .position(x: size.width * spot.0, y: size.height * spot.1 + ((frame + index).isMultiple(of: 2) ? 5 : -5))
+    /// Prší jen na maskota. Na malé velikosti je nahoře částka, mráček proto vykukuje z rohu.
+    private func rain(_ size: CGSize) -> some View {
+        let seat = MascotLayout.seat(in: size)
+        let ground = MascotLayout.slot(in: size).minY
+        let head = seat.y - 80 / 200 * seat.size
+        let isSmall = size.width <= 250
+        let scale = seat.size / 200 * (isSmall ? 1 : 0.9)
+        let cloud = isSmall ? CGPoint(x: size.width - 20, y: 11) : CGPoint(x: seat.x + 6, y: head - 42 * scale)
+        return ZStack {
+            ForEach(0..<14, id: \.self) { index in
+                // Kapky padají střídavě, déšť tak neposkočí celý najednou.
+                let isLow = (frame + index).isMultiple(of: 2)
+                let depth = CGFloat(index * 37 % 14) / 14
+                Capsule()
+                    .fill(Color(hex: 0x5F86B5).opacity(isLow ? 0.7 : 0.35))
+                    .frame(width: 4 * scale, height: 18 * scale)
+                    .rotationEffect(.degrees(9))
+                    // Přes částku vlevo nahoře nekape.
+                    .opacity(isSmall && index < 7 && depth < 0.45 ? 0 : 1)
+                    .position(
+                        x: seat.x + (CGFloat(index) * 17 - 110) * scale,
+                        y: cloud.y + 46 * scale + (ground - cloud.y - 70 * scale) * depth + (isLow ? 8 : -4) * scale
+                    )
+            }
+            rainCloud
+                .scaleEffect(scale)
+                .position(x: cloud.x + 5 * sway * scale, y: cloud.y)
         }
+    }
+
+    private var rainCloud: some View {
+        ZStack {
+            Capsule().frame(width: 150, height: 44).offset(y: 14)
+            Circle().frame(width: 72, height: 72).offset(x: -20, y: -8)
+            Circle().frame(width: 54, height: 54).offset(x: 30, y: -2)
+        }
+        .foregroundStyle(LinearGradient(
+            colors: [Color(hex: 0x8FA6C1), Color(hex: 0x6C86A6)], startPoint: .top, endPoint: .bottom
+        ))
+        .compositingGroup()
     }
 
     private func hills(_ size: CGSize, _ color: Color) -> some View {
@@ -227,6 +261,30 @@ extension Animation {
 
 /// Místo maskota ve widgetu. Sdílí ho obsah i pozadí, aby paprsky a světlo mířily na něj.
 enum MascotLayout {
+    /// Prázdné políčko na rozpočet, na kterém maskot bez rozpočtu sedí.
+    static func slot(in size: CGSize) -> CGRect {
+        let isSmall = size.width <= 250
+        let inset: CGFloat = isSmall ? 10 : 12
+        let height = size.height * (isSmall ? 0.22 : size.width > size.height * 1.4 ? 0.25 : 0.16)
+        return CGRect(x: inset, y: size.height - inset - height, width: size.width - 2 * inset, height: height)
+    }
+
+    /// Maskot sedící na políčku: dosedá přesně na jeho horní hranu.
+    static func seat(in size: CGSize) -> (x: CGFloat, y: CGFloat, size: CGFloat) {
+        let edge = slot(in: size).minY
+        let x: CGFloat
+        let side: CGFloat
+        if size.width > size.height * 1.4 {
+            (x, side) = (size.width * 0.74, size.height * 0.64)
+        } else if size.width > 250 {
+            (x, side) = (size.width * 0.6, size.height * 0.46)
+        } else {
+            // Nad hlavou musí zbýt místo na částku, ta se s displejem nezmenšuje.
+            (x, side) = (size.width * 0.68, min(size.height * 0.54, (edge - 55) / 0.76))
+        }
+        return (x, edge - (MascotCharacter.seatLine - 100) / 200 * side, side)
+    }
+
     static func center(in size: CGSize) -> (x: CGFloat, y: CGFloat, size: CGFloat) {
         if size.width > size.height * 1.4 {
             // Střední: vpravo, spodek trochu pod okrajem.

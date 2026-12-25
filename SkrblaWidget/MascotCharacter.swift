@@ -126,6 +126,9 @@ struct DropShape: Shape {
 // MARK: - Maskot
 
 struct MascotCharacter: View {
+    /// Výška, ve které sedící maskot dosedá na podložku. Nohy visí pod ní.
+    static let seatLine: CGFloat = 172
+
     let mood: MascotMood
     /// Snímek pohybu. 0 je klid, 2 mrknutí.
     let frame: Int
@@ -170,6 +173,7 @@ private struct MascotFigure: View {
         case .over: 3 * sway
         case .nervous: 1.5 * sway
         case .broke: -3 + sway
+        case .noBudget: -5 + sway
         default: 4 * sway
         }
     }
@@ -179,6 +183,7 @@ private struct MascotFigure: View {
         case .fresh: isUp ? -12 : 0
         case .over: isUp ? -5 : 0
         case .asleep, .broke: isUp ? 2 : 0
+        case .noBudget: 0
         default: isUp ? -4 : 0
         }
     }
@@ -196,10 +201,12 @@ private struct MascotFigure: View {
             face.rotationEffect(.degrees(-4))
         }
         .frame(width: 172, height: 172)
-        // Spící maskot klidně oddechuje.
-        .scaleEffect(x: mood == .asleep && isUp ? 1.03 : 1, y: mood == .asleep && isUp ? 0.97 : 1, anchor: .bottom)
+        // Spící maskot klidně oddechuje, čekající vzdychá.
+        .scaleEffect(x: isBreathing && isUp ? 1.03 : 1, y: isBreathing && isUp ? 0.97 : 1, anchor: .bottom)
         .position(x: 100, y: 106)
     }
+
+    private var isBreathing: Bool { mood == .asleep || mood == .noBudget }
 
     /// Pár chomáčků srsti, ať tělo není hladké.
     private var tufts: some View {
@@ -255,8 +262,8 @@ private struct MascotFigure: View {
             brows(-18, y: 58)
             pair { _ in pill.scaleEffect(0.86) }
         case .noBudget:
-            pair { isLeft in pill.scaleEffect(isLeft ? 0.85 : 1.1) }
-            brow.rotationEffect(.degrees(-10)).position(x: 110, y: 50 - 3 * abs(sway))
+            brows(-24, y: 52)
+            pair { _ in sadEye }
         case .fresh, .away:
             pair { _ in pill }
         }
@@ -291,6 +298,22 @@ private struct MascotFigure: View {
             .scaleEffect(y: isBlinking ? 0.12 : 1)
             // Jedno oko je větší, výraz je tím vyděšenější.
             .scaleEffect(isLeft ? 1 : 0.9)
+    }
+
+    /// Velké lesklé oko jako před pláčem.
+    private var sadEye: some View {
+        Ellipse()
+            .fill(palette.ink)
+            .frame(width: 28, height: 34)
+            .overlay {
+                ZStack {
+                    Circle().frame(width: 11, height: 11).offset(x: -4 + 2 * sway, y: -6)
+                    Circle().frame(width: 6, height: 6).offset(x: 5 + 2 * sway, y: 7)
+                }
+                .foregroundStyle(palette.paper)
+                .opacity(isBlinking ? 0 : 1)
+            }
+            .scaleEffect(y: isBlinking ? 0.16 : 1, anchor: .bottom)
     }
 
     private var brow: some View {
@@ -366,14 +389,12 @@ private struct MascotFigure: View {
                     }
                     .clipShape(Ellipse())
                     .frame(width: 40, height: isUp ? 40 : 30)
-            case .broke:
+            case .broke, .noBudget:
                 ArcLine(bend: -10)
                     .stroke(palette.ink, style: StrokeStyle(lineWidth: 5.5, lineCap: .round))
                     .frame(width: 30, height: 12)
             case .asleep:
                 Ellipse().fill(palette.ink).frame(width: isUp ? 13 : 9, height: isUp ? 15 : 9)
-            case .noBudget:
-                Ellipse().fill(palette.ink).frame(width: 13, height: 13)
             }
         }
         // Minci ani peněženku pusa nepřekrývá.
@@ -393,7 +414,7 @@ private struct MascotFigure: View {
     // MARK: Tlapky
 
     /// Vykukující tlapky jsou za tělem, ostatní před ním.
-    private var hasPawsBehind: Bool { mood == .fresh || mood == .noBudget }
+    private var hasPawsBehind: Bool { mood == .fresh }
 
     private var pawSpots: (left: CGPoint, right: CGPoint, leftAngle: Double, rightAngle: Double) {
         switch mood {
@@ -415,7 +436,8 @@ private struct MascotFigure: View {
         case .asleep:
             (.init(x: 50, y: 174), .init(x: 78, y: 180), 10, 0)
         case .noBudget:
-            (.init(x: 24, y: 128), .init(x: 181, y: isUp ? 70 : 78), -10, 40)
+            // Jednou si podpírá tvář, druhou se opírá vedle sebe.
+            (.init(x: 58, y: 146), .init(x: 170, y: 162), 52, 10)
         case .away:
             // Opírá se o okraj.
             (.init(x: 38, y: 176), .init(x: 158, y: isUp ? 168 : 176), 0, 0)
@@ -454,14 +476,31 @@ private struct MascotFigure: View {
         case .asleep:
             nightcap
         case .noBudget:
-            Text("?")
-                .font(.system(size: 54, weight: .black, design: .rounded))
-                .foregroundStyle(palette.paper)
-                .rotationEffect(.degrees(14 + 10 * sway))
-                .position(x: 172, y: 26)
+            legs
+            tear
         case .fresh, .chill, .away:
             EmptyView()
         }
+    }
+
+    /// Nohy visí přes hranu a střídavě se houpou.
+    private var legs: some View {
+        ForEach([-1.0, 1.0], id: \.self) { side in
+            FurShape(teeth: 30, fur: 2.4)
+                .fill(LinearGradient(colors: [palette.deep, palette.base, palette.light], startPoint: .top, endPoint: .bottom))
+                .overlay { FurShape(teeth: 30, fur: 2.4).stroke(palette.deep.opacity(0.7), lineWidth: 1.8) }
+                .frame(width: 40, height: 56)
+                .rotationEffect(.degrees(-6 * side + 14 * sway * side), anchor: .top)
+                .position(x: 102 + 26 * side, y: 190)
+        }
+    }
+
+    private var tear: some View {
+        DropShape()
+            .fill(Color(hex: 0x8FD3FF))
+            .frame(width: 11, height: 16)
+            .opacity(isUp ? 0.9 : 0)
+            .position(x: 134, y: isUp ? 140 : 116)
     }
 
     private var coin: some View {
