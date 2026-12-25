@@ -88,7 +88,7 @@ struct ReceiptItemsView: View {
         VStack(alignment: .leading, spacing: 0) {
             line("Součet položek", ReceiptAmount.sum(items))
             if let expected { line(expectedTitle, expected) }
-            if !isLegible {
+            if !isLegible, !drafts.isEmpty {
                 note("Fotka je špatně čitelná a některé ceny můžou být špatně. Projdi je, nebo účtenku vyfoť znovu.")
             }
             if drafts.isEmpty {

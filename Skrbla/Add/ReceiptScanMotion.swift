@@ -5,7 +5,7 @@
 //  Pohyb a rozměry skenu účtenky. Jen výpočty z času a místa, nic se tu nekreslí.
 //
 
-import CoreGraphics
+import Foundation
 
 /// Jeden okamžik skenu.
 struct ReceiptScanMoment: Equatable {
@@ -27,6 +27,11 @@ struct ReceiptScanMoment: Equatable {
     func still() -> ReceiptScanMoment {
         ReceiptScanMoment(photo: photo, beam: 0.5, read: 0.5, slide: slide)
     }
+
+    /// Sken se nepovedl: fotka zůstane, kde je, a řádky zhasnou.
+    func stopped() -> ReceiptScanMoment {
+        ReceiptScanMoment(photo: photo, beam: beam, read: read, glow: 0)
+    }
 }
 
 /// Paprsek jede dolů a zpátky, potom přijde další fotka.
@@ -38,6 +43,12 @@ struct ReceiptScanMotion {
     /// Příjezd i odjezd fotky, s jedinou fotkou není co střídat.
     private var change: Double { photos > 1 ? 0.4 : 0 }
     var cycle: Double { 2 * sweep + 2 * change }
+
+    /// Zavrtění hlavou, -1 až 1. Do vteřiny se uklidní.
+    static func shake(after time: Double) -> Double {
+        guard time > 0, time < 1 else { return 0 }
+        return sin(time * 6 * .pi) * (1 - time) * (1 - time)
+    }
 
     func moment(at time: Double) -> ReceiptScanMoment {
         guard time > 0, sweep > 0 else { return ReceiptScanMoment() }

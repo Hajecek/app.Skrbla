@@ -8,39 +8,61 @@
 import SwiftUI
 
 struct ReceiptScanningView: View {
+    /// Jak sken dopadl.
+    enum Outcome: Equatable {
+        /// Počet přečtených položek.
+        case found(Int)
+        case failed(ReceiptProblem)
+    }
+
     /// Prázdné, dokud se fotky připravují.
     let photos: [ReceiptScanPhoto]
-    /// Počet položek, jakmile server odpoví.
-    let found: Int?
+    /// `nil` = server ještě čte.
+    let outcome: Outcome?
 
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var started = Date()
-    /// Kdy server odpověděl, fotka se pak už nevymění.
+    /// Kdy sken skončil, fotka se pak už nevymění.
     @State private var ended: Date?
 
-    private static let lines = ["Luštím drobné písmo…", "Počítám položky…", "Hledám slevy…", "Kontroluju součet…"]
-    private static let note = "Dlouhá účtenka může trvat i půl minuty."
+    private var isDone: Bool { if case .found = outcome { true } else { false } }
+    private var problem: ReceiptProblem? { if case .failed(let problem) = outcome { problem } else { nil } }
 
     var body: some View {
-        VStack(spacing: 24) {
-            GeometryReader { space in
-                let aspects = photos.isEmpty ? [BlankReceipt.aspect] : photos.map(\.aspect)
-                let stage = ReceiptScanStage(size: space.size, aspects: aspects)
-                TimelineView(.animation) { timeline in
-                    scene(stage, size: space.size, time: max(0, timeline.date.timeIntervalSince(started)))
-                }
+        GeometryReader { space in
+            let aspects = photos.isEmpty ? [BlankReceipt.aspect] : photos.map(\.aspect)
+            let stage = ReceiptScanStage(size: space.size, aspects: aspects)
+            TimelineView(.animation) { timeline in
+                scene(stage, size: space.size, time: max(0, timeline.date.timeIntervalSince(started)))
             }
-            captions
-                .padding(.horizontal, 24)
+            // Vedle velkého písma by z maskota zbyla tečka.
+            .opacity(space.size.height < 120 ? 0 : 1)
         }
         .padding(.top, 8)
         .padding(.bottom, 24)
         .onChange(of: photos.count) { started = Date() }
-        .onChange(of: found) { ended = found == nil ? nil : Date() }
-        .sensoryFeedback(.success, trigger: found) { _, count in count != nil }
+        .onChange(of: outcome) { _, outcome in
+            ended = outcome == nil ? nil : Date()
+            // Další pokus se stejnou fotkou jede zase odshora.
+            if outcome == nil { started = Date() }
+        }
+        .sensoryFeedback(trigger: outcome) { _, outcome in
+            switch outcome {
+            case .found: .success
+            case .failed(.unclear): .warning
+            case .failed: .error
+            case nil: nil
+            }
+        }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(found.map { "Mám to, \(ExpenseItem.countText($0))" } ?? "Čtu účtenku. \(Self.note)")
+        .accessibilityLabel(label)
+        .accessibilityHidden(problem != nil)
+    }
+
+    private var label: String {
+        if case .found(let count) = outcome { return "Mám to, \(ExpenseItem.countText(count))" }
+        return "Čtu účtenku. Dlouhá účtenka může trvat i půl minuty."
     }
 
     // MARK: - Scéna
@@ -51,12 +73,14 @@ struct ReceiptScanningView: View {
         let paper = stage.photo(photo?.aspect ?? BlankReceipt.aspect)
         let lamp = CGPoint(x: size.width / 2, y: stage.top + stage.mascot * 0.5)
         let beamY = stage.photoTop + paper.window.height * moment.beam
-        // Paprsek zhasne, když je hotovo nebo když pod ním zrovna není fotka.
-        let light = found != nil ? 0 : (1 - abs(moment.slide)) * (reduceMotion ? 0.75 + 0.25 * sin(time * 2) : 1)
+        // Paprsek zhasne, když je konec nebo když pod ním zrovna není fotka.
+        let light = outcome != nil ? 0 : (1 - abs(moment.slide)) * (reduceMotion ? 0.75 + 0.25 * sin(time * 2) : 1)
 
         return ZStack(alignment: .top) {
             self.paper(photo, size: paper, moment: moment)
-                .rotationEffect(.degrees(-1.5))
+                .grayscale(problem == nil ? 0 : 1)
+                .rotationEffect(.degrees(problem == nil ? -1.5 : -5))
+                .opacity(problem == nil ? 1 : 0.5)
                 .opacity(reduceMotion ? 1 - abs(moment.slide) : 1)
                 .offset(x: reduceMotion ? 0 : moment.slide * size.width, y: stage.photoTop)
             LightCone(source: lamp, opening: stage.mascot * 0.42, floor: beamY, spread: paper.window.width + 20)
@@ -80,12 +104,16 @@ struct ReceiptScanningView: View {
     private func moment(_ stage: ReceiptScanStage, time: Double) -> ReceiptScanMoment {
         let time = ended.map { min(time, $0.timeIntervalSince(started)) } ?? time
         let moment = ReceiptScanMotion(photos: photos.count, sweep: stage.sweep).moment(at: time)
-        if found != nil {
+        switch outcome {
+        case .found:
             var finished = ReceiptScanMoment.finished
             finished.photo = moment.photo
             return finished
+        case .failed:
+            return (reduceMotion ? moment.still() : moment).stopped()
+        case nil:
+            return reduceMotion ? moment.still() : moment
         }
-        return reduceMotion ? moment.still() : moment
     }
 
     private func paper(_ photo: ReceiptScanPhoto?, size: ReceiptScanStage.Photo, moment: ReceiptScanMoment) -> some View {
@@ -108,42 +136,20 @@ struct ReceiptScanningView: View {
 
     private func mascot(_ stage: ReceiptScanStage, moment: ReceiptScanMoment, time: Double) -> some View {
         let motion = reduceMotion ? 0.0 : 1.0
-        let isDone = found != nil
-        var pose = CostumePose(feeling: isDone ? .happy : .calm)
+        var pose = CostumePose(feeling: isDone ? .happy : problem?.feeling ?? .calm)
         // Očima jde za paprskem a přitom přejíždí po řádku.
-        pose.look = isDone ? .zero : CGPoint(x: sin(time * 2.6) * 0.7 * motion, y: moment.beam * 1.3 - 0.2)
-        pose.isBlinking = !isDone && motion > 0 && time.truncatingRemainder(dividingBy: 3.7) > 3.58
-        return ScannerMascot(size: stage.mascot, pose: pose)
-            .rotationEffect(.degrees(sin(time * 1.6) * 3 * motion))
+        pose.look = outcome != nil ? .zero : CGPoint(x: sin(time * 2.6) * 0.7 * motion, y: moment.beam * 1.3 - 0.2)
+        pose.isBlinking = outcome == nil && motion > 0 && time.truncatingRemainder(dividingBy: 3.7) > 3.58
+        // Na konci nadskočí radostí, nebo zavrtí hlavou a svěsí ji.
+        let shake = problem == nil ? 0 : ReceiptScanMotion.shake(after: ended.map { time - $0.timeIntervalSince(started) } ?? 0)
+        let lift = isDone ? -0.06 : problem == nil ? 0 : 0.05
+        return ScannerMascot(size: stage.mascot, pose: pose, light: problem?.light ?? SkrblaTheme.lime)
+            .rotationEffect(.degrees(sin(time * 1.6) * 3 * motion + (problem == nil ? 0 : 7)))
             .scaleEffect(isDone && !reduceMotion ? 1.1 : 1)
-            .offset(y: stage.top + sin(time * 2.9) * 2 * motion - (isDone && !reduceMotion ? stage.mascot * 0.06 : 0))
-    }
-
-    // MARK: - Texty
-
-    private var captions: some View {
-        TimelineView(.periodic(from: started, by: 3)) { timeline in
-            let line = line(at: timeline.date)
-            VStack(spacing: 6) {
-                Text(line)
-                    .font(.title3.weight(.semibold))
-                    .id(line)
-                    .transition(.opacity)
-                Text(found.map(ExpenseItem.countText) ?? Self.note)
-                    .foregroundStyle(.secondary)
-                    .contentTransition(.opacity)
-            }
-            .multilineTextAlignment(.center)
-            .fixedSize(horizontal: false, vertical: true)
-            .frame(maxWidth: .infinity)
-            .animation(.easeInOut(duration: 0.3), value: line)
-        }
-    }
-
-    private func line(at date: Date) -> String {
-        if found != nil { return "Mám to!" }
-        if photos.isEmpty { return "Chystám účtenku…" }
-        return Self.lines[Int(max(0, date.timeIntervalSince(started)) / 3) % Self.lines.count]
+            .offset(
+                x: shake * stage.mascot * 0.1 * motion,
+                y: stage.top + sin(time * 2.9) * 2 * motion + lift * stage.mascot * motion
+            )
     }
 }
 
@@ -153,6 +159,7 @@ struct ReceiptScanningView: View {
 private struct ScannerMascot: View {
     let size: CGFloat
     let pose: CostumePose
+    let light: Color
 
     private static let ink = Color(hex: 0x1E1931)
 
@@ -175,7 +182,7 @@ private struct ScannerMascot: View {
             glass
                 .fill(LinearGradient(colors: [Color(hex: 0x24361B), Color(hex: 0x0C140D)], startPoint: .top, endPoint: .bottom))
                 .overlay {
-                    LedEyes(pose: pose, light: SkrblaTheme.lime)
+                    LedEyes(pose: pose, light: light)
                         .offset(x: pose.look.x * 34, y: pose.look.y * 22)
                 }
                 .overlay {
@@ -191,7 +198,7 @@ private struct ScannerMascot: View {
                 }
                 .clipShape(glass)
             glass.stroke(Self.ink, lineWidth: 34)
-            glass.stroke(SkrblaTheme.lime, lineWidth: 16)
+            glass.stroke(light, lineWidth: 16)
         }
         .frame(width: 610, height: 262)
         .offset(y: 4)
@@ -278,9 +285,9 @@ private struct BlankReceipt: View {
 }
 
 #Preview("Bez fotky") {
-    ReceiptScanningView(photos: [], found: nil)
+    ReceiptScanningView(photos: [], outcome: nil)
 }
 
 #Preview("Hotovo") {
-    ReceiptScanningView(photos: [], found: 7).preferredColorScheme(.dark)
+    ReceiptScanningView(photos: [], outcome: .found(7)).preferredColorScheme(.dark)
 }

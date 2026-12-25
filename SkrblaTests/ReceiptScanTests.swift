@@ -119,4 +119,45 @@ struct ReceiptScanTests {
     @Test func noTextMeansNoRows() {
         #expect(ReceiptScanPhoto.rows(from: []).isEmpty)
     }
+
+    // MARK: - Nepovedený sken
+
+    @Test func readableReceiptIsNotAProblem() {
+        #expect(ReceiptProblem(receipt(items: 2, isLegible: true)) == nil)
+    }
+
+    @Test func unclearReceiptSaysWhatToDo() throws {
+        let blurry = try #require(ReceiptProblem(receipt(items: 2, isLegible: false)))
+        let unreadable = try #require(ReceiptProblem(receipt(items: 0, isLegible: false)))
+        let empty = try #require(ReceiptProblem(receipt(items: 0, isLegible: true)))
+        #expect(blurry.title == "Fotka je špatně čitelná" && blurry.detail.contains("položky projdi"))
+        #expect(unreadable.title == blurry.title && !unreadable.detail.contains("položky"))
+        #expect(empty.title == "Na fotce nejsou položky")
+        #expect([blurry, unreadable, empty].allSatisfy { $0.feeling == .puzzled })
+    }
+
+    @Test func errorsKeepTheirMessage() {
+        let offline = ReceiptProblem(ServerError.offline)
+        #expect(offline == .failed(ServerError.offline.message) && offline.detail == ServerError.offline.message)
+        #expect(ReceiptProblem(ChatMediaProblem.unreadable) == .unopened(ChatMediaProblem.unreadable.detail))
+        #expect(offline.feeling == .beaten)
+    }
+
+    @Test func failedScanStopsInPlace() {
+        let moment = ReceiptScanMoment(photo: 1, beam: 0.4, read: 0.4, glow: 1, slide: 0.6)
+        #expect(moment.stopped() == ReceiptScanMoment(photo: 1, beam: 0.4, read: 0.4, glow: 0, slide: 0))
+    }
+
+    @Test func headShakeCalmsDown() {
+        #expect(ReceiptScanMotion.shake(after: 0) == 0 && ReceiptScanMotion.shake(after: 1) == 0 && ReceiptScanMotion.shake(after: 60) == 0)
+        let swing = stride(from: 0.0, to: 1, by: 0.01).map(ReceiptScanMotion.shake)
+        #expect(swing.max()! > 0.5 && swing.min()! < -0.3 && swing.allSatisfy { abs($0) <= 1 })
+    }
+
+    private func receipt(items: Int, isLegible: Bool) -> ReceiptRead {
+        ReceiptRead(
+            merchant: "", total: 0, category: "Jídlo", isLegible: isLegible,
+            items: (0..<items).map { ExpenseItem(name: "Položka \($0)", total: 10) }
+        )
+    }
 }

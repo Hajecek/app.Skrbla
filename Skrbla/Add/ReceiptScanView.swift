@@ -24,9 +24,10 @@ struct ReceiptScanView: View {
     @Environment(\.openURL) private var openURL
     @State private var phase: Phase
     @State private var reading: Task<Void, Never>?
+    /// Fotky poslané na server, po chybě jdou poslat znovu.
+    @State private var sent: [Data] = []
     @State private var scanned: [ReceiptScanPhoto] = []
-    /// Počet přečtených položek, než se ukážou.
-    @State private var found: Int?
+    @State private var outcome: ReceiptScanningView.Outcome?
     @State private var picked: [PhotosPickerItem] = []
     @State private var isPicking = false
     @State private var isShooting = false
@@ -94,6 +95,7 @@ struct ReceiptScanView: View {
                 guard !pages.isEmpty else { return }
                 guard pages.count <= ReceiptReader.maxPhotos else {
                     failure = "Účtenku vyfoť nejvýš na \(ReceiptReader.maxPhotos) fotky."
+                    show(.start)
                     return
                 }
                 read {
@@ -147,10 +149,7 @@ struct ReceiptScanView: View {
                     if ReceiptCamera.isSupported {
                         ReceiptButton(title: "Vyfotit", systemImage: "camera.fill", action: shoot)
                     }
-                    ReceiptButton(title: "Vybrat z fotek", systemImage: "photo", isProminent: !ReceiptCamera.isSupported) {
-                        failure = nil
-                        isPicking = true
-                    }
+                    ReceiptButton(title: "Vybrat z fotek", systemImage: "photo", isProminent: !ReceiptCamera.isSupported, action: pick)
                     Text("Fotku přečte OpenAI, které si ji může nechat až 30 dní. Skrbla ji neukládá.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
@@ -163,13 +162,24 @@ struct ReceiptScanView: View {
     }
 
     private var progress: some View {
-        ReceiptScanningView(photos: scanned, found: found)
-            .safeAreaBar(edge: .top) {
-                ReceiptHeader(title: "Účtenka") {
-                    reading?.cancel()
-                    show(.start)
-                }
+        VStack(spacing: 0) {
+            ReceiptScanningView(photos: scanned, outcome: outcome)
+            if case .failed(let problem) = outcome {
+                ReceiptProblemPanel(problem: problem, onRetry: retry, onShoot: shoot, onPick: pick, onContinue: review)
+                    .layoutPriority(1)
+                    // Text počká, až mu fotka uvolní místo.
+                    .transition(.asymmetric(
+                        insertion: .opacity.animation(.easeOut(duration: 0.3).delay(0.25)),
+                        removal: .opacity.animation(.easeOut(duration: 0.12))
+                    ))
             }
+        }
+        .safeAreaBar(edge: .top) {
+            ReceiptHeader(title: "Účtenka") {
+                reading?.cancel()
+                show(.start)
+            }
+        }
     }
 
     // MARK: - Čtení
@@ -183,40 +193,78 @@ struct ReceiptScanView: View {
         }
     }
 
-    private func read(_ load: @escaping () async throws -> [Data]) {
+    private func pick() {
         failure = nil
+        isPicking = true
+    }
+
+    private func read(_ load: @escaping () async throws -> [Data]) {
         scanned = []
-        found = nil
+        scan {
+            var photos: [Data] = []
+            for original in try await load() {
+                // Dost bodů i na drobné písmo dlouhé účtenky a bez polohy z původní fotky.
+                guard let photo = await ChatMediaPrep.photo(original, side: 3072) else { throw ChatMediaProblem.unreadable }
+                photos.append(photo)
+            }
+            return photos
+        }
+    }
+
+    private func retry() {
+        let photos = sent
+        scan { photos }
+    }
+
+    /// Položky z nečitelné fotky k opravě. Bez přečtené částky zůstane ta zadaná.
+    private func review(_ receipt: ReceiptRead) {
+        show(.items(receipt.items, receipt.total > 0 ? receipt : nil))
+    }
+
+    private func scan(_ load: @escaping () async throws -> [Data]) {
+        failure = nil
+        withAnimation(.smooth(duration: 0.4)) { outcome = nil }
         show(.reading)
         reading?.cancel()
         reading = Task {
+            // Bez připojení přijde chyba hned a pokus by nebyl vidět.
+            let earliestFailure = ContinuousClock.now + .seconds(1.2)
             do {
-                var photos: [Data] = []
-                for original in try await load() {
-                    // Dost bodů i na drobné písmo dlouhé účtenky a bez polohy z původní fotky.
-                    guard let photo = await ChatMediaPrep.photo(original, side: 3072) else { throw ChatMediaProblem.unreadable }
-                    photos.append(photo)
-                }
-                // Řádky pro animaci se hledají, zatímco už čte server.
-                let ready = photos
-                async let answer = ReceiptReader.read(ready)
-                let prepared = await ReceiptScanPhoto.prepare(ready)
+                let ready = try await load()
                 guard !Task.isCancelled else { return }
-                withAnimation(.easeInOut(duration: 0.3)) { scanned = prepared }
+                sent = ready
+                // Řádky pro animaci se hledají, zatímco už čte server.
+                async let answer = ReceiptReader.read(ready)
+                if scanned.isEmpty {
+                    let prepared = await ReceiptScanPhoto.prepare(ready)
+                    guard !Task.isCancelled else { return }
+                    withAnimation(.easeInOut(duration: 0.3)) { scanned = prepared }
+                }
                 let receipt = try await answer
                 guard !Task.isCancelled else { return }
-                // Nad nečitelnou účtenkou se maskot neraduje.
-                if receipt.isLegible, !receipt.items.isEmpty {
-                    withAnimation(.bouncy(duration: 0.45)) { found = receipt.items.count }
+                if let problem = ReceiptProblem(receipt) {
+                    fail(problem)
+                } else {
+                    withAnimation(.bouncy(duration: 0.45)) { outcome = .found(receipt.items.count) }
                     try await Task.sleep(for: .seconds(0.9))
+                    show(.items(receipt.items, receipt))
                 }
-                show(.items(receipt.items, receipt))
             } catch {
+                try? await Task.sleep(until: earliestFailure)
                 guard !Task.isCancelled else { return }
-                failure = (error as? ChatMediaProblem)?.detail ?? error.localizedDescription
-                show(.start)
+                if session.user == nil {
+                    // Přihlášení mezitím vypršelo, další pokus by nepomohl.
+                    failure = error.localizedDescription
+                    show(.start)
+                } else {
+                    fail(ReceiptProblem(error))
+                }
             }
         }
+    }
+
+    private func fail(_ problem: ReceiptProblem) {
+        withAnimation(.smooth(duration: 0.5)) { outcome = .failed(problem) }
     }
 
     private func show(_ phase: Phase) {
