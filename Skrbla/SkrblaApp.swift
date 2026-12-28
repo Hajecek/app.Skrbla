@@ -7,7 +7,6 @@ import FirebaseAuth
 import FirebaseCore
 import SwiftUI
 
-private let onboardingCompletedKey = "Skrbla.hasCompletedOnboarding"
 private let appearanceModeKey = "settings.appearance.mode"
 
 @main
@@ -16,7 +15,6 @@ struct SkrblaApp: App {
     @StateObject private var authState = AuthState()
     @StateObject private var sessionUnlock = SessionUnlockState()
     @ObservedObject private var serverSession = ServerSession.shared
-    @AppStorage(onboardingCompletedKey) private var hasCompletedOnboarding = false
     @AppStorage(appearanceModeKey) private var appearanceModeRaw: String = "system"
     /// Úvod s maskotem už proběhl.
     @State private var launchFinished = false
@@ -43,7 +41,7 @@ struct SkrblaApp: App {
 
     /// Zámek chrání až hotový účet. Přihlášení a onboarding nic soukromého neukazují.
     private var isLocked: Bool {
-        authState.isLoggedIn && hasCompletedOnboarding && sessionUnlock.needsVerification
+        authState.isLoggedIn && authState.hasSeenIntro && sessionUnlock.needsVerification
     }
 
     /// Přes všechno ostatní je ještě zámek nebo startovací obrazovka.
@@ -52,7 +50,7 @@ struct SkrblaApp: App {
     /// Zakrývá se už při vytažení do přepínače aplikací, kdy je scéna teprve inactive.
     /// Zámek a úvod obsah kryjí samy a výzva Face ID nad nimi také přepíná na inactive.
     private var needsPrivacyCover: Bool {
-        guard authState.isLoggedIn, hasCompletedOnboarding, !isLocked, !showsCover else { return false }
+        guard authState.isLoggedIn, authState.hasSeenIntro, !isLocked, !showsCover else { return false }
         return scenePhase == .background || (scenePhase == .inactive && wasActiveSinceUnlock)
     }
 
@@ -67,7 +65,9 @@ struct SkrblaApp: App {
     /// Domovská obrazovka se po úvodu odkryje stejně jako po odemčení. Kdo ale cestou aplikaci opustil
     /// a už se neověřil, narazí nejdřív na zámek.
     private func finishOnboarding() {
-        hasCompletedOnboarding = true
+        authState.finishIntro()
+        // Další účet má svůj úvod a obsah se pod ním zase staví, až nastoupí.
+        buildsContent = false
         // O oznámení si řekl úvod, tady už se jen přihlásí zařízení, které je má povolené.
         Task { await appDelegate.refreshNotifications() }
     }
@@ -76,14 +76,14 @@ struct SkrblaApp: App {
     /// ať po posledním ťuknutí není na co čekat, a do odkrytí se nijak neprojeví.
     @ViewBuilder
     private var account: some View {
-        if hasCompletedOnboarding || buildsContent {
+        if authState.hasSeenIntro || buildsContent {
             ContentView()
                 .id(authState.accountSwitches)
-                .environment(\.sessionUnlocked, sessionUnlock.isUnlocked && hasCompletedOnboarding)
-                .environment(\.launchCoverShown, isCovered || !hasCompletedOnboarding)
-                .accessibilityHidden(!hasCompletedOnboarding)
+                .environment(\.sessionUnlocked, sessionUnlock.isUnlocked && authState.hasSeenIntro)
+                .environment(\.launchCoverShown, isCovered || !authState.hasSeenIntro)
+                .accessibilityHidden(!authState.hasSeenIntro)
         }
-        if !hasCompletedOnboarding {
+        if !authState.hasSeenIntro {
             OnboardingView(onSettled: { buildsContent = true }, onFinish: finishOnboarding)
                 .zIndex(1)
         }
@@ -126,7 +126,7 @@ struct SkrblaApp: App {
             }
             .preferredColorScheme(preferredColorScheme)
             .animation(.easeInOut(duration: 0.25), value: authState.isLoggedIn)
-            .animation(.easeInOut(duration: 0.25), value: hasCompletedOnboarding)
+            .animation(.easeInOut(duration: 0.25), value: authState.hasSeenIntro)
             .onOpenURL { url in
                 if url == SkrblaLink.add {
                     pendingAdd = true

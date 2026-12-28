@@ -16,11 +16,14 @@ final class AuthState: ObservableObject {
     private static let guestEmail = "host@skrbla.local"
     private let appleSignIn = AppleSignIn()
     private let googleSignIn = GoogleSignIn()
+    private let introLog = IntroLog()
 
     @Published var isBusy = false
     @Published var authError: String?
     /// Zvýší se, když jeden účet vystřídá jiný bez odhlášení. Obrazovky pak začnou znovu.
     @Published private(set) var accountSwitches = 0
+    /// Přihlášený účet už má úvod za sebou.
+    @Published private(set) var hasSeenIntro = false
 
     @Published private(set) var isLoggedIn: Bool {
         didSet {
@@ -39,6 +42,7 @@ final class AuthState: ObservableObject {
                 UserDefaults.standard.removeObject(forKey: userKey)
             }
             FinanceStore.shared.open(currentUser?.owner)
+            hasSeenIntro = introLog.isDone(for: currentUser?.owner)
         }
     }
 
@@ -60,7 +64,15 @@ final class AuthState: ObservableObject {
             // V initu se `didSet` nevolá.
             UserDefaults.standard.set(try? JSONEncoder().encode(user), forKey: userKey)
         }
-        FinanceStore.shared.open(isLoggedIn ? currentUser?.owner : nil)
+        let owner = isLoggedIn ? currentUser?.owner : nil
+        FinanceStore.shared.open(owner)
+        introLog.adoptShared(for: owner)
+        hasSeenIntro = introLog.isDone(for: owner)
+    }
+
+    func finishIntro() {
+        introLog.finish(for: currentUser?.owner)
+        hasSeenIntro = true
     }
 
     func setLoggedIn(_ value: Bool, user: LocalUser? = nil) {
@@ -100,6 +112,7 @@ final class AuthState: ObservableObject {
         if isLoggedIn, var user = currentUser, let old = user.owner, !LocalUser.isServerOwner(old) {
             // Host si k datům v telefonu založil účet, takže patří jemu.
             DashboardStore.rename(from: old, to: account.id)
+            introLog.move(from: old, to: account.id)
             if Self.isPlaceholder(user.email) {
                 user.name = account.displayName
                 user.email = account.email

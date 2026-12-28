@@ -54,6 +54,7 @@ Peníze uletí z výplaty, pizza za 480 Kč ukáže, jak se zapisují, a v půlc
 - Obsah aplikace čeká hotový už pod úvodem, stejně jako pod zámkem. Jeho stavba zabere hlavní vlákno i na víc než vteřinu a na konci by zastavila vlny. Staví se proto hned po nástupu první scény, kdy je co číst a nic se zrovna nehýbe. Kdo na tlačítko ťukne dřív, tomu se postaví hned a teprve pak se jde dál.
 - Host projde všechno, ale dozví se, že účtenky, zprávy a dělení potřebují účet. Na fotoaparát se ho aplikace neptá.
 - Ukázková pizza se nikam neukládá a na konci to maskot řekne.
+- Úvod vidí každý účet v telefonu jednou, při prvním přihlášení. Platí to i pro starší účet na novém telefonu, protože server neposílá, jestli je účet nový. Host, který si založí účet, ho znovu nevidí. Po aktualizaci ze starší verze, která měla jednu hodnotu pro celý telefon, ho má za sebou jen právě přihlášený účet.
 - Úvod jde kdykoli přehrát znovu z Nastavení, O aplikaci. Na Face ID se přitom neptá a na konci se jen zavře.
 - Texty u oprávnění v systémových oknech se opraví, dnes mluví o zadávání výdajů hlasem. Asistentovi se v nich i v úvodu říká Skrbla AI, zkratku SAI nový uživatel ještě nezná.
 - Barvy scén jsou stejné ve světlém i tmavém režimu.

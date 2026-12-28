@@ -11,7 +11,6 @@ import FirebaseMessaging
 import SwiftUI
 import UserNotifications
 
-private let onboardingCompletedKey = "Skrbla.hasCompletedOnboarding"
 /// Jestli oznámení povolil systém. Dokud se nikdo nezeptal, chybí.
 private let notificationsEnabledKey = "Skrbla.notificationsEnabled"
 private let notificationsWantedKey = "settings.notifications.general"
@@ -95,9 +94,7 @@ class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDele
         Messaging.messaging().delegate = self
         UNUserNotificationCenter.current().delegate = self
 
-        if defaults.bool(forKey: onboardingCompletedKey) {
-            Task { await refreshNotifications() }
-        }
+        Task { await refreshNotifications() }
 
         return true
     }
