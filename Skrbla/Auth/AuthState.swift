@@ -20,6 +20,8 @@ final class AuthState: ObservableObject {
 
     @Published var isBusy = false
     @Published var authError: String?
+    /// Heslo prošlo a čeká se, až přihlášení potvrdí starý telefon.
+    @Published private(set) var approval: PhoneApproval?
     /// Zvýší se, když jeden účet vystřídá jiný bez odhlášení. Obrazovky pak začnou znovu.
     @Published private(set) var accountSwitches = 0
     /// Přihlášený účet už má úvod za sebou.
@@ -98,11 +100,45 @@ final class AuthState: ObservableObject {
     private func connect(_ request: () async throws -> ServerUser) async -> String? {
         do {
             let account = try await request()
+            approval = nil
             open(account)
+            return nil
+        } catch let needed as PhoneApproval {
+            approval = needed
             return nil
         } catch {
             return error.localizedDescription
         }
+    }
+
+    enum ApprovalAnswer: Equatable { case waiting, done, refused(String) }
+
+    /// Zeptá se serveru, jestli starý telefon už odpověděl. Schváleného rovnou přihlásí.
+    func checkApproval() async -> ApprovalAnswer {
+        guard let approval else { return .done }
+        do {
+            guard let account = try await ServerSession.shared.finishLogIn(approval) else { return .waiting }
+            self.approval = nil
+            open(account)
+            return .done
+        } catch is CancellationError {
+            return .waiting
+        } catch let error as ServerError where error.status == 0 || error.status >= 500 {
+            return .waiting
+        } catch {
+            return .refused(error.localizedDescription)
+        }
+    }
+
+    /// Záchranný kód místo starého telefonu. Vrátí text chyby, nebo `nil`.
+    func recover(with code: String) async -> String? {
+        guard let approval else { return nil }
+        return await connect { try await ServerSession.shared.recover(approval, code: code) }
+    }
+
+    func cancelApproval(because message: String? = nil) {
+        approval = nil
+        authError = message
     }
 
     private func open(_ account: ServerUser) {

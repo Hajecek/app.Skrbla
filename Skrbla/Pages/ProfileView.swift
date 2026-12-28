@@ -18,6 +18,7 @@ struct ProfileView: View {
     @Environment(\.colorScheme) private var colorScheme
     @State private var isShowingEdit = false
     @State private var showLogoutConfirm = false
+    @State private var protection = LoginProtection.shared
 
     var body: some View {
         ScrollView(showsIndicators: false) {
@@ -52,8 +53,10 @@ struct ProfileView: View {
                 authState.logOut()
             }
         } message: {
-            Text("Budete odhlášeni z vašeho účtu. Výdaje zůstanou v zařízení a uvidíte je zase po přihlášení ke stejnému účtu.")
+            Text("Budete odhlášeni z vašeho účtu. Výdaje zůstanou v zařízení a uvidíte je zase po přihlášení ke stejnému účtu."
+                + (protection.isOn ? " Když nemáte Skrblu v jiném telefonu, vypne se i potvrzování přihlášení." : ""))
         }
+        .task { await protection.load() }
     }
 
     private var topBar: some View {

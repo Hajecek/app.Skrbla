@@ -41,9 +41,13 @@ struct WelcomePanel: View {
     var body: some View {
         ScrollView {
             VStack(spacing: 14) {
-                switch page {
-                case .providers: providers.transition(swap(from: .leading))
-                case .email: form.transition(swap(from: .trailing))
+                if let approval = authState.approval {
+                    ApprovalWaitView(approval: approval).transition(swap(from: .trailing))
+                } else {
+                    switch page {
+                    case .providers: providers.transition(swap(from: .leading))
+                    case .email: form.transition(swap(from: .trailing))
+                    }
                 }
             }
             .padding(.horizontal, 24)
@@ -69,6 +73,7 @@ struct WelcomePanel: View {
         .foregroundStyle(SkrblaTheme.text(scheme))
         .disabled(isBusy)
         .animation(reduceMotion ? nil : .spring(response: 0.42, dampingFraction: 0.86), value: page)
+        .animation(reduceMotion ? nil : .spring(response: 0.42, dampingFraction: 0.86), value: authState.approval)
         .onChange(of: isBusy) { _, busy in onBusy(busy) }
         .onChange(of: focus == .password && !isPasswordShown) { _, isPrivate in onPrivate(isPrivate) }
         .onChange(of: authState.authError) { _, error in
@@ -119,6 +124,7 @@ struct WelcomePanel: View {
                 Button {
                     focus = nil
                     errorMessage = nil
+                    authState.authError = nil
                     page = .providers
                 } label: {
                     Image(systemName: "chevron.backward")
@@ -150,7 +156,8 @@ struct WelcomePanel: View {
                 .submitLabel(.go)
                 .onSubmit { if canSubmit { logIn() } }
 
-            if let errorMessage { SkrblaFailureNote(message: errorMessage) }
+            // Druhá chyba je od starého telefonu, který přihlášení nepustil.
+            if let error = errorMessage ?? authState.authError { SkrblaFailureNote(message: error) }
 
             SkrblaPrimaryButton(title: "Přihlásit se", busy: isLoading, enabled: canSubmit) { logIn() }
 

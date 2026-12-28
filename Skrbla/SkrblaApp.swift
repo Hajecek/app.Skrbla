@@ -15,6 +15,8 @@ struct SkrblaApp: App {
     @StateObject private var authState = AuthState()
     @StateObject private var sessionUnlock = SessionUnlockState()
     @ObservedObject private var serverSession = ServerSession.shared
+    @State private var loginRequests = LoginRequests.shared
+    @State private var ownerCheck = OwnerCheck.shared
     @AppStorage(appearanceModeKey) private var appearanceModeRaw: String = "system"
     /// Úvod s maskotem už proběhl.
     @State private var launchFinished = false
@@ -51,7 +53,12 @@ struct SkrblaApp: App {
     /// Zámek a úvod obsah kryjí samy a výzva Face ID nad nimi také přepíná na inactive.
     private var needsPrivacyCover: Bool {
         guard authState.isLoggedIn, authState.hasSeenIntro, !isLocked, !showsCover else { return false }
-        return scenePhase == .background || (scenePhase == .inactive && wasActiveSinceUnlock)
+        return scenePhase == .background || (scenePhase == .inactive && wasActiveSinceUnlock && !ownerCheck.isRunning)
+    }
+
+    /// Někdo se přihlašuje a čeká, až ho tenhle telefon pustí.
+    private var showsLoginRequest: Bool {
+        authState.isLoggedIn && authState.hasSeenIntro && !showsWelcome && !isCovered && loginRequests.request != nil
     }
 
     private var preferredColorScheme: ColorScheme? {
@@ -114,6 +121,7 @@ struct SkrblaApp: App {
                         showsCover = true
                         launchFinished = true
                         wasActiveSinceUnlock = UIApplication.shared.applicationState == .active
+                        if isLocked { ownerCheck.passed() }
                         if authState.isLoggedIn { sessionUnlock.unlock() }
                     } onHidden: { [coverID] in
                         if coverID == self.coverID { showsCover = false }
@@ -164,6 +172,9 @@ struct SkrblaApp: App {
             .onChange(of: needsPrivacyCover) { _, isNeeded in
                 PrivacyCover.shared.setVisible(isNeeded)
             }
+            .onChange(of: showsLoginRequest) { _, isShown in
+                LoginRequestWindow.shared.setVisible(isShown, animated: !isCovered)
+            }
             .onChange(of: scenePhase) { _, newPhase in
                 switch newPhase {
                 case .background:
@@ -175,6 +186,7 @@ struct SkrblaApp: App {
                     if let at = backgroundedAt, Date().timeIntervalSince(at) >= lockDelay {
                         backgroundedAt = nil
                         coverID += 1
+                        ownerCheck.forget()
                         sessionUnlock.lock(needsVerification: authState.isLoggedIn)
                     }
                     if newPhase == .active {
@@ -182,6 +194,7 @@ struct SkrblaApp: App {
                         wasActiveSinceUnlock = true
                         FinanceSync.shared.syncSoon()
                         appDelegate.retryTokenDrop()
+                        Task { await loginRequests.refresh() }
                     }
                 default:
                     break

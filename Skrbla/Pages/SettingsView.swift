@@ -138,6 +138,8 @@ struct SettingsView: View {
                 Text("Push funguje s reálným APNS tokenem (fyzické zařízení). Token zkopíruj do Firebase Console → Messaging → Send test message.")
             }
 
+            if isOnServer { LoginProtectionSection() }
+
             Section {
                 Toggle(isOn: $liveActivity) {
                     Label("Denní limit", systemImage: "gauge.with.needle")
@@ -224,6 +226,7 @@ struct SettingsView: View {
         .scrollContentBackground(.hidden)
         .background(SkrblaTheme.background(colorScheme).ignoresSafeArea())
         .onAppear(perform: showBudget)
+        .task { await LoginProtection.shared.load() }
         .task(id: scenePhase) {
             // Povolení se mohlo změnit v nastavení telefonu. Dotaz sem sám nevyskočí, řekne si o něj až přepínač.
             if scenePhase == .active, !isForBudget { await appDelegate.refreshNotifications() }

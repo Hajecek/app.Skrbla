@@ -35,6 +35,17 @@ struct ServerError: LocalizedError, Equatable {
     static let signedOut = ServerError(status: 401, code: "signed_out", message: "Přihlášení vypršelo. Přihlas se znovu.")
 }
 
+/// Heslo sedí, ale účet si přihlášení potvrzuje v telefonu, kde už Skrbla je.
+struct PhoneApproval: Error, Decodable, Equatable, Identifiable {
+    var id: String
+    /// Žádost patří jen tomu, kdo ho zná.
+    var secret: String
+    /// Číslo, které má člověk ve starém telefonu vybrat.
+    var number: Int
+    /// Je Skrbla ještě v nějakém telefonu přihlášená?
+    var hasPhone: Bool
+}
+
 /// Soubor ve formuláři.
 struct ServerUpload: Sendable {
     enum Source: Sendable {
@@ -76,6 +87,7 @@ final class ServerSession: ObservableObject {
         struct Detail: Decodable {
             var code: String
             var message: String
+            var approval: PhoneApproval?
         }
         var error: Detail
     }
@@ -116,6 +128,20 @@ final class ServerSession: ObservableObject {
     @discardableResult
     func logIn(email: String, password: String) async throws -> ServerUser {
         try await authenticate("auth/login", ["email": email, "password": password])
+    }
+
+    /// Pustil nás už starý telefon? `nil` = ještě neodpověděl.
+    func finishLogIn(_ approval: PhoneApproval) async throws -> ServerUser? {
+        struct Progress: Decodable { var status: String? }
+        let data = try await perform("POST", "auth/login/approval", query: [:], body: [
+            "id": approval.id, "secret": approval.secret, "device_id": Self.deviceID
+        ], token: nil)
+        if try Self.decode(Progress.self, data).status == "pending" { return nil }
+        return try open(data)
+    }
+
+    func recover(_ approval: PhoneApproval, code: String) async throws -> ServerUser {
+        try await authenticate("auth/login/recover", ["id": approval.id, "secret": approval.secret, "code": code])
     }
 
     @discardableResult
@@ -159,8 +185,15 @@ final class ServerSession: ObservableObject {
     private func end() {
         stored = nil
         registeredPush = nil
-        ChatStore.shared.reset()
+        resetStores()
         ChatMediaCache.clear()
+    }
+
+    /// Co patří účtu a není v `FinanceStore`.
+    private func resetStores() {
+        ChatStore.shared.reset()
+        LoginRequests.shared.reset()
+        LoginProtection.shared.reset()
     }
 
     /// Nahraje profilovou fotku, bez dat ji smaže.
@@ -180,9 +213,12 @@ final class ServerSession: ObservableObject {
     private func authenticate(_ path: String, _ fields: [String: String]) async throws -> ServerUser {
         var body: [String: Any] = fields
         body["device_id"] = Self.deviceID
-        let data = try await perform("POST", path, query: [:], body: body, token: nil)
+        return try open(await perform("POST", path, query: [:], body: body, token: nil))
+    }
+
+    private func open(_ data: Data) throws -> ServerUser {
         let result = try decodeAuth(data)
-        ChatStore.shared.reset()
+        resetStores()
         registeredPush = nil
         stored = result
         return result.user
@@ -374,7 +410,8 @@ final class ServerSession: ObservableObject {
         }
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard (200..<300).contains(status) else {
-            if let detail = try? JSONDecoder().decode(ErrorBody.self, from: data).error {
+            if let detail = try? decode(ErrorBody.self, data).error {
+                if let approval = detail.approval { throw approval }
                 throw ServerError(status: status, code: detail.code, message: detail.message)
             }
             throw ServerError(status: status, code: "http_\(status)", message: "Server vrátil chybu. Zkus to za chvíli.")

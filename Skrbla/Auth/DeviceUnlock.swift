@@ -61,14 +61,14 @@ enum DeviceUnlock {
         return context.canEvaluatePolicy(.deviceOwnerAuthentication, error: nil) ? .passcode : .none
     }
 
-    static func authenticate(with method: Method) async -> Outcome {
+    static func authenticate(with method: Method, reason: String = "Odemkněte Skrblu.") async -> Outcome {
         guard method != .none else { return .success }
         let context = LAContext()
         context.localizedFallbackTitle = "Použít kód"
         context.localizedCancelTitle = "Zrušit"
         let policy: LAPolicy = method.isBiometric ? .deviceOwnerAuthenticationWithBiometrics : .deviceOwnerAuthentication
         do {
-            let ok = try await context.evaluatePolicy(policy, localizedReason: "Odemkněte Skrblu.")
+            let ok = try await context.evaluatePolicy(policy, localizedReason: reason)
             return ok ? .success : .failed("Ověření se nepovedlo. Zkuste to znovu.")
         } catch let error as LAError {
             switch error.code {

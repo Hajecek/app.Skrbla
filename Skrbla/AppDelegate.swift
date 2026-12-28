@@ -246,6 +246,13 @@ class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDele
             object: nil,
             userInfo: userInfo as? [String: Any]
         )
+        if LoginRequests.isLogin(userInfo) {
+            Task { @MainActor in
+                // Žádost se rovnou otevře, oznámení zbývá jen pro případ, že ji server nevydal.
+                completionHandler(await LoginRequests.shared.refresh() ? [] : [.banner, .list, .sound])
+            }
+            return
+        }
         if let person = ChatStore.person(from: userInfo) {
             Task { @MainActor in
                 // Zpráva v otevřeném chatu se ukáže sama.
@@ -271,6 +278,9 @@ class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDele
         )
         if let person = ChatStore.person(from: userInfo) {
             Task { @MainActor in ChatStore.shared.pendingPerson = person }
+        }
+        if LoginRequests.isLogin(userInfo) {
+            Task { await LoginRequests.shared.refresh() }
         }
         completionHandler()
     }

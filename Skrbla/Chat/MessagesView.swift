@@ -558,33 +558,11 @@ private struct ConnectAccountView: View {
                     .multilineTextAlignment(.center)
                     .padding(.bottom, 8)
 
-                AuthProviderButtons()
-                if let authError = authState.authError { SkrblaFailureNote(message: authError) }
-                SkrblaOrDivider(title: "nebo e-mailem")
-
-                TextField("E-mail", text: $email)
-                    .textContentType(.username)
-                    .keyboardType(.emailAddress)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                    .skrblaField()
-                SkrblaPasswordField(title: "Heslo", text: $password)
-                if let error { SkrblaFailureNote(message: error) }
-                SkrblaPrimaryButton(
-                    title: "Přihlásit se",
-                    busy: isLoading,
-                    enabled: !isLoading && !email.isEmpty && !password.isEmpty
-                ) {
-                    isLoading = true
-                    Task {
-                        error = await authState.logIn(email: email, password: password)
-                        isLoading = false
-                    }
+                if let approval = authState.approval {
+                    ApprovalWaitView(approval: approval)
+                } else {
+                    signIn
                 }
-                Button("Vytvořit účet") { isRegistering = true }
-                    .font(.headline)
-                    .foregroundStyle(SkrblaTheme.primaryDeep)
-                    .frame(minHeight: 44)
             }
             .padding(.horizontal, 24)
             .frame(maxWidth: 440)
@@ -598,5 +576,36 @@ private struct ConnectAccountView: View {
         .sheet(isPresented: $isRegistering) {
             RegisterView(connectsOnly: true).hiddenWhenLocked()
         }
+    }
+
+    @ViewBuilder
+    private var signIn: some View {
+        AuthProviderButtons()
+        if let authError = authState.authError { SkrblaFailureNote(message: authError) }
+        SkrblaOrDivider(title: "nebo e-mailem")
+
+        TextField("E-mail", text: $email)
+            .textContentType(.username)
+            .keyboardType(.emailAddress)
+            .textInputAutocapitalization(.never)
+            .autocorrectionDisabled()
+            .skrblaField()
+        SkrblaPasswordField(title: "Heslo", text: $password)
+        if let error { SkrblaFailureNote(message: error) }
+        SkrblaPrimaryButton(
+            title: "Přihlásit se",
+            busy: isLoading,
+            enabled: !isLoading && !email.isEmpty && !password.isEmpty
+        ) {
+            isLoading = true
+            Task {
+                error = await authState.logIn(email: email, password: password)
+                isLoading = false
+            }
+        }
+        Button("Vytvořit účet") { isRegistering = true }
+            .font(.headline)
+            .foregroundStyle(SkrblaTheme.primaryDeep)
+            .frame(minHeight: 44)
     }
 }
