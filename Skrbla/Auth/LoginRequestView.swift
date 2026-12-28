@@ -10,42 +10,46 @@ import SwiftUI
 struct LoginRequestView: View {
     let requests: LoginRequests
 
-    @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.horizontalSizeClass) private var width
+    @Environment(\.verticalSizeClass) private var height
+    @Environment(\.dynamicTypeSize) private var type
     @State private var picked: Int?
-    @ScaledMetric(relativeTo: .largeTitle) private var digits = 40
+    @State private var isUp = false
+    @ScaledMetric(relativeTo: .largeTitle) private var headline = 34
+    @ScaledMetric(relativeTo: .largeTitle) private var digits = 46
+
+    /// Žádost platí dvě minuty.
+    private static let lifetime = 120.0
 
     var body: some View {
         GeometryReader { area in
+            let size = min(330, area.size.height * 0.42) * (type.isAccessibilitySize ? 0.6 : 1)
             ScrollView {
                 VStack(spacing: 0) {
-                    Spacer(minLength: 16)
-                    AgentMascot(size: 190)
+                    Spacer(minLength: 12)
+                    doorman(size)
+                        // S otevřenou pusou vykoukne o kus výš.
+                        .padding(.bottom, -size * (requests.stage == .approved || requests.stage == .denied ? 0.22 : 0.3))
+                        .offset(y: isUp || reduceMotion ? 0 : size * 0.7)
                         .accessibilityHidden(true)
-                    VStack(spacing: 10) {
-                        Text(title)
-                            .font(.system(size: 30, weight: .black).width(.expanded))
-                            .accessibilityAddTraits(.isHeader)
-                        Text(message)
-                            .font(.body.weight(.medium))
-                            .foregroundStyle(SkrblaTheme.text(scheme).opacity(0.7))
-                    }
-                    .multilineTextAlignment(.center)
-                    .padding(.top, 20)
-                    if isAsking { question.padding(.top, 28) }
-                    Spacer(minLength: 28)
-                    footer
+                    panel
+                    if isCard { Spacer(minLength: 12) }
                 }
-                .padding(.horizontal, 24)
-                .padding(.bottom, 12)
-                .frame(maxWidth: 440)
+                .frame(maxWidth: isCard ? 480 : .infinity)
                 .frame(maxWidth: .infinity, minHeight: area.size.height)
             }
             .scrollBounceBehavior(.basedOnSize)
             .scrollIndicators(.hidden)
+            // Limetka sahá až pod spodní okraj.
+            .scrollClipDisabled()
+            .scrollEdgeEffectHidden(true, for: .all)
         }
         .skrblaBackground()
         .animation(reduceMotion ? nil : .spring(response: 0.4, dampingFraction: 0.86), value: requests.stage)
+        .onAppear {
+            withAnimation(.spring(response: 0.5, dampingFraction: 0.62).delay(0.15)) { isUp = true }
+        }
         .sensoryFeedback(trigger: requests.stage) { _, stage in
             switch stage {
             case .approved: .success
@@ -66,82 +70,181 @@ struct LoginRequestView: View {
     }
 
     private var isAsking: Bool { requests.stage == .asking || requests.stage == .sending }
+    /// Na velkém displeji je panel karta uprostřed, na telefonu vyrůstá ze spodního okraje.
+    private var isCard: Bool { width == .regular && height == .regular }
+
+    // MARK: Texty
 
     private var title: String {
         switch requests.stage {
         case .asking, .sending: "Jsi to ty?"
-        case .approved: "Jen pojď dál"
-        case .wrong: "Tohle tam nesvítí"
+        case .approved: "Pojď dál"
+        case .wrong: "Tohle číslo tam není"
         case .denied: "Nikdo neprošel"
-        case .late: "Už je pozdě"
+        case .late: "Zvonek utichl"
         }
     }
 
     private var message: String {
         switch requests.stage {
-        case .asking, .sending: "\(requests.request?.device ?? "") chce dovnitř.\nJaké číslo tam svítí?"
-        case .approved: "Vrať se, dveře jsou otevřené."
-        case .wrong: "Radši jsem nikoho nepustil. Zkus to znovu."
-        case .denied: requests.request?.afterPassword == true ? "Ani se správným heslem." : "Dveře zůstaly zavřené."
-        case .late: "Žádost už neplatí. Pošli si novou."
+        case .asking, .sending: "\(requests.request?.device ?? "") chce dovnitř. Klepni na číslo, které tam svítí."
+        case .approved: requests.request?.target == "app" ? "Vrať se k novému telefonu, máš otevřeno." : "Vrať se na web, máš otevřeno."
+        case .wrong: "Pro jistotu jsem nikoho nepustil. Zazvoň znovu."
+        case .denied: requests.request?.afterPassword == true ? "Heslo sice znal, ale přes tebe se nedostal." : "Dveře drží. A já taky."
+        case .late: "Číslo už neplatí. Zazvoň znovu."
         }
     }
 
-    private var question: some View {
-        VStack(spacing: 16) {
-            HStack(spacing: 12) {
-                ForEach(requests.request?.choices ?? [], id: \.self) { number in
-                    Button {
-                        picked = number
-                        Task { await requests.choose(number) }
-                    } label: {
-                        Text(String(number))
-                            .font(.system(size: min(digits, 60), weight: .black))
-                            .monospacedDigit()
-                            .minimumScaleFactor(0.5)
-                            .lineLimit(1)
-                            .frame(maxWidth: .infinity, minHeight: 104)
-                            .foregroundStyle(SkrblaTheme.ink)
-                            .background(SkrblaTheme.lime, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
-                            .opacity(requests.stage == .sending && picked != number ? 0.35 : 1)
-                    }
-                    .buttonStyle(SkrblaPressStyle())
-                }
-            }
-            .disabled(requests.stage == .sending)
+    // MARK: Vrátný
 
-            if requests.request?.known == false, requests.request?.target == "web" {
-                Label("Tenhle prohlížeč vidím poprvé.", systemImage: "eye")
-                    .font(.subheadline.weight(.medium))
-                    .foregroundStyle(SkrblaTheme.text(scheme).opacity(0.7))
-            }
-            if let failure = requests.failure { SkrblaFailureNote(message: failure) }
+    /// Kouká přes hranu panelu. Koho nepustil, toho přistihl.
+    @ViewBuilder
+    private func doorman(_ size: CGFloat) -> some View {
+        switch requests.stage {
+        case .asking, .sending, .late: AgentMascot(size: size, hasBadge: false)
+        case .approved: AgentMascot(size: size, feeling: .happy, hasBadge: false)
+        case .wrong: AgentMascot(size: size, feeling: .puzzled, hasBadge: false)
+        case .denied: ThiefMascot(size: size, hue: .degrees(120), look: CGSize(width: 0, height: 16), isCaught: true)
         }
+    }
+
+    // MARK: Panel
+
+    private var panel: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(title)
+                .font(.system(size: min(headline, 48), weight: .black).width(.expanded))
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityAddTraits(.isHeader)
+            Text(message)
+                .font(.body.weight(.medium))
+                .opacity(0.74)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 8)
+            Group {
+                if isAsking { keys } else { result }
+            }
+            .padding(.top, 24)
+            if isAsking { notes }
+            if requests.stage != .approved { action.padding(.top, 24) }
+        }
+        .foregroundStyle(SkrblaTheme.ink)
+        .frame(maxWidth: 480)
+        .padding(.horizontal, 24)
+        .padding(.top, 28)
+        .padding(.bottom, isCard ? 24 : 12)
+        .frame(maxWidth: .infinity)
+        .background {
+            if isCard {
+                RoundedRectangle(cornerRadius: 40, style: .continuous).fill(SkrblaTheme.lime)
+            } else {
+                UnevenRoundedRectangle(topLeadingRadius: 40, topTrailingRadius: 40, style: .continuous)
+                    .fill(SkrblaTheme.lime)
+                    .padding(.bottom, -600)
+            }
+        }
+    }
+
+    /// Stejná tmavá dlaždice, na jaké svítí číslo na webu.
+    private func tile(_ content: some View, height: CGFloat = 120) -> some View {
+        content
+            .font(.system(size: min(digits, 64), weight: .black))
+            .monospacedDigit()
+            .minimumScaleFactor(0.5)
+            .lineLimit(1)
+            .frame(maxWidth: .infinity, minHeight: height)
+            .foregroundStyle(SkrblaTheme.lime)
+            .background(SkrblaTheme.ink, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+    }
+
+    private var keys: some View {
+        HStack(spacing: 10) {
+            ForEach(requests.request?.choices ?? [], id: \.self) { number in
+                Button {
+                    picked = number
+                    Task { await requests.choose(number) }
+                } label: {
+                    tile(Text(String(number)))
+                        .opacity(requests.stage == .sending && picked != number ? 0.3 : 1)
+                }
+                .buttonStyle(SkrblaPressStyle())
+            }
+        }
+        .disabled(requests.stage == .sending)
+    }
+
+    private var result: some View {
+        Group {
+            switch requests.stage {
+            case .wrong:
+                // Čára v barvě číslic by s nimi splynula.
+                tile(Text(picked.map(String.init) ?? "")
+                    .foregroundStyle(SkrblaTheme.lime.opacity(0.45))
+                    .strikethrough(color: SkrblaTheme.lime))
+            case .denied: tile(Image(systemName: "lock.fill"))
+            case .late: tile(Image(systemName: "bell.slash.fill"))
+            default: tile(Image(systemName: "lock.open.fill"), height: 202)
+            }
+        }
+        .accessibilityHidden(true)
     }
 
     @ViewBuilder
-    private var footer: some View {
+    private var notes: some View {
+        timeLeft.padding(.top, 14)
+        if requests.request?.known == false, requests.request?.target == "web" {
+            Label("Tenhle prohlížeč vidím poprvé.", systemImage: "eye.fill")
+                .font(.subheadline.weight(.semibold))
+                .padding(.top, 16)
+        }
+        if let failure = requests.failure {
+            Label(failure, systemImage: "exclamationmark.circle.fill")
+                .font(.subheadline.weight(.semibold))
+                .padding(16)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(.white.opacity(0.6), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .padding(.top, 16)
+        }
+    }
+
+    /// Kolik ze dvou minut zbývá.
+    private var timeLeft: some View {
+        ProgressView(
+            timerInterval: requests.expiresAt.addingTimeInterval(-Self.lifetime)...requests.expiresAt,
+            countsDown: true,
+            label: { EmptyView() },
+            currentValueLabel: { EmptyView() }
+        )
+        .tint(SkrblaTheme.ink)
+        .padding(.horizontal, 8)
+        .accessibilityHidden(true)
+    }
+
+    @ViewBuilder
+    private var action: some View {
         switch requests.stage {
         case .asking, .sending:
-            Button {
+            button("To nejsem já", color: Color(hex: 0xA3262A), background: .white) {
                 picked = nil
                 Task { await requests.deny() }
-            } label: {
-                Text("To nejsem já")
-                    .font(.headline)
-                    .foregroundStyle(SkrblaTheme.danger)
-                    .frame(maxWidth: .infinity, minHeight: 58)
-                    .background(SkrblaTheme.danger.opacity(0.12), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
             }
-            .buttonStyle(SkrblaPressStyle())
             .disabled(requests.stage == .sending)
-        case .approved:
-            Color.clear.frame(height: 58)
-        case .wrong, .denied, .late:
-            SkrblaPrimaryButton(title: "Zavřít", symbol: "xmark") {
+        default:
+            button("Zavřít", color: .white, background: SkrblaTheme.ink) {
                 Task { await requests.close() }
             }
         }
+    }
+
+    private func button(_ title: String, color: Color, background: Color, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.headline)
+                .foregroundStyle(color)
+                .frame(maxWidth: .infinity, minHeight: 58)
+                .background(background, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        }
+        .buttonStyle(SkrblaPressStyle())
     }
 }
 

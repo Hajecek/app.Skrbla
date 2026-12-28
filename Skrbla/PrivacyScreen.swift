@@ -129,6 +129,10 @@ struct ThiefMascot: View {
 /// Agent z ochranky.
 struct AgentMascot: View {
     var size: CGFloat = 230
+    /// Bez nálady se jen ušklíbá.
+    var feeling: Feeling?
+    /// Kdo kouká přes hranu, tomu by z odznaku zbyl jen růžek.
+    var hasBadge = true
 
     private static let ink = Color(hex: 0x1E1931)
 
@@ -136,12 +140,15 @@ struct AgentMascot: View {
         PlushMascot(size: size) {
             earpiece
             glasses
-            Smirk()
-                .stroke(Self.ink, style: StrokeStyle(lineWidth: 26, lineCap: .round))
-                .frame(width: 130, height: 26)
-                .offset(x: 4, y: 176)
-            badge
-                .offset(x: -170, y: 292)
+            if let feeling {
+                MascotMouth(feeling: feeling)
+            } else {
+                Smirk()
+                    .stroke(Self.ink, style: StrokeStyle(lineWidth: 26, lineCap: .round))
+                    .frame(width: 130, height: 26)
+                    .offset(x: 4, y: 176)
+            }
+            if hasBadge { badge.offset(x: -170, y: 292) }
         }
     }
 

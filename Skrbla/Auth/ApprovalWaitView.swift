@@ -42,7 +42,7 @@ struct ApprovalWaitView: View {
 
     private var number: some View {
         VStack(spacing: 14) {
-            Text("Otevři v něm Skrblu a vyber tohle číslo.")
+            Text("Zvoním na něj. Otevři v něm Skrblu a klepni na stejné číslo.")
                 .foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, alignment: .leading)
             Text(String(approval.number))
