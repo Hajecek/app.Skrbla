@@ -198,6 +198,10 @@ final class AuthState: ObservableObject {
         isLoggedIn && LocalUser.isServerOwner(currentUser?.owner) && server.isSignedOut
     }
 
+    /// Smí se částky ukázat i mimo aplikaci, ve widgetu a v živé aktivitě? Po odhlášení ze serveru už ne,
+    /// ani když účet ještě pod zámkem čeká na odemčení. Ztracený telefon nikdo neodemkne.
+    var showsFinance: Bool { isLoggedIn && !hasLostSession }
+
     /// Dokončí odhlášení, které začal server. Výdaje v telefonu počkají na další přihlášení.
     func leaveLostAccount() {
         guard hasLostSession else { return }

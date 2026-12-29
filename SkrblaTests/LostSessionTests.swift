@@ -82,12 +82,14 @@ final class LostSessionTests {
         finance.addExpense(Expense(title: "Káva", amount: 80, category: .food, date: Date()))
         expire(refresh: (401, #"{"error":{"code":"invalid_refresh","message":"Neplatný."}}"#))
         let (server, auth) = launch()
-        #expect(auth.isLoggedIn && !auth.hasLostSession)
+        #expect(auth.isLoggedIn && !auth.hasLostSession && auth.showsFinance)
 
         await #expect(throws: ServerError.signedOut) { try await self.ask(server) }
         #expect(auth.hasLostSession)
+        // Pod zámkem účet ještě čeká na odemčení, widget a živá aktivita už ale částky ukazovat nesmí.
+        #expect(auth.isLoggedIn && !auth.showsFinance)
         auth.leaveLostAccount()
-        #expect(!auth.isLoggedIn && auth.currentUser == nil && !auth.hasLostSession)
+        #expect(!auth.isLoggedIn && auth.currentUser == nil && !auth.hasLostSession && !auth.showsFinance)
         #expect(auth.authError == ServerError.signedOut.message)
         #expect(finance.expenses.isEmpty)
         #expect(!launch().auth.isLoggedIn)
@@ -151,7 +153,7 @@ final class LostSessionTests {
         signIn(as: owner)
         saved = .nothing
         let auth = launch().auth
-        #expect(!auth.hasLostSession)
+        #expect(!auth.hasLostSession && auth.showsFinance)
         auth.leaveLostAccount()
         #expect(auth.isLoggedIn)
     }

@@ -161,11 +161,10 @@ struct SkrblaApp: App {
             .environment(\.pendingBudget, $pendingBudget)
             .onAppear {
                 if !authState.isLoggedIn { sessionUnlock.lock(needsVerification: false) }
-                LiveActivityManager.shared.start(store: .shared, isSignedIn: authState.isLoggedIn)
+                LiveActivityManager.shared.start(store: .shared, isSignedIn: authState.showsFinance)
                 FinanceSync.shared.start()
             }
             .onChange(of: authState.isLoggedIn) { _, isLoggedIn in
-                LiveActivityManager.shared.setSignedIn(isLoggedIn)
                 if isLoggedIn {
                     // Kdo se právě přihlásil, nemusí se hned ověřovat znovu.
                     sessionUnlock.unlock()
@@ -216,8 +215,9 @@ struct SkrblaApp: App {
                 pendingAdd = true
                 AddExpenseIntent.requests.send(false)
             }
-            .onChange(of: authState.isLoggedIn, initial: true) { _, isLoggedIn in
-                WidgetSync.shared.start(store: .shared, isSignedIn: isLoggedIn)
+            .onChange(of: authState.showsFinance, initial: true) { _, showsFinance in
+                LiveActivityManager.shared.setSignedIn(showsFinance)
+                WidgetSync.shared.start(store: .shared, isSignedIn: showsFinance)
             }
         }
     }
