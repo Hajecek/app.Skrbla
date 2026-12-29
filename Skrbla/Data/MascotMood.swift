@@ -57,11 +57,15 @@ enum MascotMood: String, CaseIterable {
         }
     }
 
+    /// Bez výplaty není z čeho počítat. Maskot sedí stejně jako bez rozpočtu, jen se ptá na něco jiného.
+    private static let paydayLines = ["Přišla výplata?", "Vyhlížím výplatu…", "Tak co, už cinkla?"]
+
     /// Hláška po ťuknutí.
     var pokedLine: String { self == .noBudget ? "Radši vyplň rozpočet…" : "Hihi, to lechtá!" }
 
     /// Hláška se během dne střídá po dvou hodinách.
-    func line(at date: Date) -> String {
-        lines[AnalyticsPeriod.calendar.component(.hour, from: date) / 2 % lines.count]
+    func line(at date: Date, awaitsPayday: Bool = false) -> String {
+        let lines = awaitsPayday ? Self.paydayLines : lines
+        return lines[AnalyticsPeriod.calendar.component(.hour, from: date) / 2 % lines.count]
     }
 }

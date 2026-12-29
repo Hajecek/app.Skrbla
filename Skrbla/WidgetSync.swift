@@ -14,7 +14,7 @@ extension WidgetSummary {
     static let dayCount = 31
 
     @MainActor
-    init(expenses: [Expense], monthlyBudget: Double, now: Date = Date()) {
+    init(expenses: [Expense], monthlyBudget: Double, webPlan: WebPlan? = nil, now: Date = Date()) {
         let calendar = AnalyticsPeriod.calendar
         let today = calendar.startOfDay(for: now)
         let monday = AnalyticsPeriod.containing(now, span: .week).start
@@ -26,6 +26,19 @@ extension WidgetSummary {
 
         let past = calendar.dateComponents([.day], from: max(monday, first), to: today).day ?? 0
         let starts = (-past...Self.dayCount).compactMap { calendar.date(byAdding: .day, value: $0, to: today) }
+        if let plan = webPlan.map({ PlanOutlook($0, expenses: expenses, now: now) }) {
+            self.init(
+                monthlyBudget: plan.awaitsPayday ? 0 : plan.total,
+                days: starts.dropLast().map { start in
+                    Day(
+                        start: start, spent: plan.spent(on: start), limit: plan.limit(on: start),
+                        monthSpent: plan.periodSpent(on: start), awaitsPayday: plan.awaitsPayday(on: start)
+                    )
+                },
+                end: starts.last ?? today
+            )
+            return
+        }
         self.init(
             monthlyBudget: monthlyBudget,
             days: zip(starts, starts.dropFirst()).map { start, end in
@@ -73,7 +86,7 @@ final class WidgetSync {
 
     private func sync(_ store: FinanceStore) {
         let summary = isSignedIn
-            ? WidgetSummary(expenses: store.expenses, monthlyBudget: store.monthlyBudget)
+            ? WidgetSummary(expenses: store.expenses, monthlyBudget: store.monthlyBudget, webPlan: store.plan)
             : nil
         guard summary != WidgetSummary.load() else { return }
         WidgetSummary.save(summary)

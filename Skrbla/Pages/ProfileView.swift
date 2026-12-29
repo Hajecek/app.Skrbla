@@ -100,19 +100,28 @@ struct ProfileView: View {
         .frame(maxWidth: .infinity)
     }
 
+    private var budgetTitle: String {
+        let finance = DashboardFinance(store: financeStore)
+        if finance.webPlan == nil { return "Měsíční rozpočet" }
+        return finance.awaitsPayday ? "Rozpočet" : "Rozpočet \(finance.deadline)"
+    }
+
+    private var budgetText: String {
+        let finance = DashboardFinance(store: financeStore)
+        if finance.awaitsPayday { return "Čeká na výplatu" }
+        guard let budget = finance.budget else { return "Nastavit limit útraty" }
+        return "Utraceno \(SkrblaTheme.formatCurrency(finance.budgetSpent)) z \(SkrblaTheme.formatCurrency(budget))"
+    }
+
     private var budgetCard: some View {
         NavigationLink {
             SettingsView()
         } label: {
             HStack {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("Měsíční rozpočet")
+                    Text(budgetTitle)
                         .font(.title3.weight(.bold))
-                    Text(
-                        financeStore.monthlyBudget > 0
-                            ? "Utraceno \(SkrblaTheme.formatCurrency(financeStore.thisMonthSpent)) z \(SkrblaTheme.formatCurrency(financeStore.monthlyBudget))"
-                            : "Nastavit limit útraty"
-                    )
+                    Text(budgetText)
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                 }

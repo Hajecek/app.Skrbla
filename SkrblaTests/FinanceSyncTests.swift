@@ -30,6 +30,8 @@ final class FinanceSyncTests {
         var hasItems = true
         /// Automatické spoření, `nil` = vypnuté.
         var saving: [String: Any]?
+        /// Plán nastavený na webu, `nil` = žádný.
+        var plan: [String: Any]?
         /// Co server odložil z každého poslaného výdaje, `nil` = nic.
         var deposit: [String: Any]?
         /// Starší server o odložených drobných v odpovědi nic neřekne.
@@ -78,6 +80,7 @@ final class FinanceSyncTests {
                 }
                 var snapshot: [String: Any] = ["expenses": shown, "subscriptions": Array(subscriptions.values), "budget": budget]
                 snapshot["saving"] = saving ?? NSNull()
+                snapshot["plan"] = plan ?? NSNull()
                 answer["snapshot"] = snapshot
             }
             // Stejná cesta jako u skutečné odpovědi.
@@ -574,6 +577,65 @@ final class FinanceSyncTests {
         store.addExpense(expense("Čtvrtý", amount: 100))
         await sync.sync()
         #expect(store.pendingCount == 1 && store.saving?.pocket.saved == 104)
+    }
+
+    /// Plán přesně tak, jak ho posílá server: 4 000 Kč na 10 dní.
+    private func plan(open: Any = 4_000, spent: Double = 0, isDue: Bool = false, skip: [String] = []) -> [String: Any] {
+        let payday = FinanceDay.string(Calendar.current.date(byAdding: .day, value: 10, to: Date())!)
+        return [
+            "until": payday, "is_due": isDue, "confirms": true, "open": open, "cap_left": 9_000, "cap_until": payday,
+            "from": FinanceDay.string(Date()), "spent": spent, "typical": 638.58, "spends": true, "skip": skip,
+            "categories": ["Jídlo", "Ostatní"]
+        ]
+    }
+
+    @Test func planFromWebSetsDailyLimit() async {
+        let server = Server()
+        let (store, sync) = phone(server)
+        store.monthlyBudget = 60_000
+        await sync.sync()
+        #expect(store.plan == nil && DashboardFinance(store: store).budget == 60_000)
+
+        server.plan = plan()
+        await sync.sync()
+        #expect(DashboardFinance(store: store).todayLimit == 400)
+
+        // Výdaj ubere hned, a když ho server započítá, podruhé už ne.
+        let lunch = expense("Oběd", amount: 500)
+        store.addExpense(lunch)
+        #expect(DashboardFinance(store: store).safeDaily == 350)
+        server.plan = plan(open: 3_500, spent: 500)
+        await sync.sync()
+        #expect(DashboardFinance(store: store).safeDaily == 350 && DashboardFinance(store: store).budgetSpent == 500)
+
+        // Server v něm poznal pravidelnou platbu.
+        server.plan = plan(open: 4_000, skip: [lunch.id.uuidString.lowercased()])
+        await sync.sync()
+        #expect(DashboardFinance(store: store).safeDaily == 400 && DashboardFinance(store: store).todaySpent == 0)
+
+        server.plan = plan(open: NSNull(), isDue: true)
+        await sync.sync()
+        #expect(DashboardFinance(store: store).awaitsPayday)
+
+        // Zrušený plán vrátí rozpočet z aplikace.
+        server.plan = nil
+        await sync.sync()
+        #expect(store.plan == nil && DashboardFinance(store: store).budget == 60_000)
+    }
+
+    @Test func planSurvivesRestartAndStaysWithItsAccount() async {
+        let server = Server()
+        server.plan = plan()
+        let suite = UserDefaults(suiteName: "\(suite).\(UUID())")!
+        let store = FinanceStore(defaults: suite)
+        store.open("jana")
+        await FinanceSync(store: store) { try server.reply($0) } account: { "jana" }.sync()
+
+        let restarted = FinanceStore(defaults: suite)
+        restarted.open("jana")
+        #expect(restarted.plan != nil && restarted.plan == store.plan)
+        restarted.open("petr")
+        #expect(restarted.plan == nil)
     }
 
     @Test func dayDoesNotDependOnTime() {

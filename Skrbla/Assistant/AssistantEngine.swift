@@ -12,6 +12,7 @@ struct AssistantEngine {
     var expenses: [Expense]
     var subscriptions: [SubscriptionItem]
     var monthlyBudget: Double
+    var webPlan: WebPlan?
     var now = Date()
 
     private var calendar: Calendar {
@@ -156,7 +157,17 @@ struct AssistantEngine {
         return "Příjmy \(period.label): \(money(total(income)))."
     }
 
+    private func planAnswer(_ plan: PlanOutlook) -> String {
+        if plan.awaitsPayday { return "Přišla výplata? Potvrď ji na webu a řeknu ti, kolik můžeš do další utratit." }
+        let deadline = plan.deadline.sentenceStart
+        if plan.remaining < 0 { return "\(deadline) chybí \(money(-plan.remaining)) na platby a spoření." }
+        guard plan.remaining > 0 else { return "\(deadline) už na útratu nic nezbývá." }
+        return "\(deadline) můžeš utratit \(money(plan.remaining)), na den to vychází na \(money(plan.daily ?? 0)). "
+            + "Platby a spoření už jsou odečtené."
+    }
+
     private var budgetAnswer: String {
+        if let webPlan { return planAnswer(PlanOutlook(webPlan, expenses: expenses, now: now)) }
         guard monthlyBudget > 0 else {
             return "Měsíční rozpočet zatím nemáš nastavený. Nastavíš ho na domovské obrazovce přes Účty a Upravit rozpočet."
         }

@@ -68,6 +68,8 @@ struct FinanceSnapshot: Decodable {
     var budget: Double
     /// Chybí, když je automatické spoření vypnuté nebo není kam odkládat.
     var saving: AutoSaving?
+    /// Chybí, když na webu žádný plán není.
+    var plan: WebPlan?
 }
 
 struct ServerExpense: Decodable {
@@ -146,6 +148,7 @@ extension BillingCycle {
         case .weekly: return "weekly"
         case .monthly: return "monthly"
         case .quarterly: return "quarterly"
+        case .halfYearly: return "halfyearly"
         case .yearly: return "yearly"
         }
     }

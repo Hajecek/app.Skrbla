@@ -34,14 +34,26 @@ struct HomeView: View {
     @State private var isShowingWidgetCatalog = false
     @State private var dashboardScroll = DashboardScroll()
 
+    /// Co je pod zbývající částkou: podle plánu z webu kolik je to na den, jinak z jak velkého rozpočtu.
+    private func budgetDetail(_ finance: DashboardFinance) -> String {
+        if finance.awaitsPayday { return "Přišla výplata? Potvrď ji na webu" }
+        if finance.webPlan != nil, let daily = finance.safeDaily {
+            return finance.remainingBudget < 0
+                ? "Chybí na platby a spoření"
+                : "\(money(daily)) na den \(finance.deadline)"
+        }
+        return finance.budget.map { "Zbývá z \(money($0))" } ?? "Rozpočet není nastavený"
+    }
+
     private var pockets: [HomePocket] {
+        let finance = DashboardFinance(store: financeStore)
         var pockets = [
             HomePocket(
                 name: "Hlavní",
-                amount: financeStore.remainingBudget,
-                detail: financeStore.monthlyBudget > 0
-                    ? "Zbývá z \(money(financeStore.monthlyBudget))"
-                    : "Rozpočet není nastavený",
+                // Přečerpaný měsíční rozpočet končí na nule, plán řekne, kolik chybí.
+                amount: finance.awaitsPayday ? nil
+                    : finance.webPlan == nil ? max(finance.remainingBudget, 0) : finance.remainingBudget,
+                detail: budgetDetail(finance),
                 systemImage: "building.columns.fill"
             ),
             HomePocket(
@@ -243,8 +255,9 @@ struct HomeView: View {
     }
 
     /// Celé koruny velké, haléře a měna malé.
-    private func balanceText(_ amount: Double) -> Text {
+    private func balanceText(_ amount: Double?) -> Text {
         let large = Font.system(size: 54, weight: .bold, design: .rounded)
+        guard let amount else { return Text("–").font(large) }
         guard !hideBalances else { return Text("••••").font(large) }
 
         let parts = SkrblaTheme.splitAmount(amount)
@@ -512,7 +525,12 @@ struct HomeView: View {
             Button {
                 isShowingSettings = true
             } label: {
-                monthRow("Rozpočet", "target", Color(hex: 0x22BDC2), value: financeStore.monthlyBudget)
+                let finance = DashboardFinance(store: financeStore)
+                monthRow(
+                    "Rozpočet", "target", Color(hex: 0x22BDC2),
+                    detail: finance.webPlan == nil ? nil : finance.awaitsPayday ? "Čeká na výplatu" : finance.deadline.sentenceStart,
+                    value: finance.awaitsPayday ? nil : finance.budget ?? 0
+                )
             }
         }
         .buttonStyle(.plain)
@@ -521,7 +539,7 @@ struct HomeView: View {
     }
 
     private func monthRow(
-        _ title: String, _ systemImage: String, _ color: Color, detail: String? = nil, value: Double
+        _ title: String, _ systemImage: String, _ color: Color, detail: String? = nil, value: Double?
     ) -> some View {
         HStack(spacing: 16) {
             IconCircle(systemImage: systemImage, color: color)
@@ -535,7 +553,7 @@ struct HomeView: View {
                 }
             }
             Spacer(minLength: 8)
-            Text(money(value))
+            Text(value.map(money) ?? "–")
         }
         .padding(16)
         .contentShape(Rectangle())
@@ -563,7 +581,8 @@ struct HomeView: View {
 
 private struct HomePocket {
     let name: String
-    let amount: Double
+    /// `nil` = zatím se neví, místo částky je pomlčka.
+    let amount: Double?
     let detail: String
     let systemImage: String
 }

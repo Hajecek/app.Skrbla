@@ -160,22 +160,7 @@ struct SettingsView: View {
                 Text("Po prvním výdaji dne ukáže na zamčené obrazovce a v Dynamic Islandu, kolik z denního limitu zbývá. Potřebuje nastavený rozpočet. Se skrytými částkami uvidíš jen procenta.")
             }
 
-            Section {
-                TextField("Měsíční rozpočet (Kč)", text: $budgetText)
-                    .keyboardType(.decimalPad)
-                    .focused($isBudgetFocused)
-                    .id(Self.budgetRow)
-                Button("Uložit rozpočet") {
-                    let normalized = budgetText.replacingOccurrences(of: ",", with: ".")
-                    if let value = Double(normalized), value > 0 {
-                        financeStore.monthlyBudget = value
-                        UINotificationFeedbackGenerator().notificationOccurred(.success)
-                        if isForBudget { dismiss() }
-                    }
-                }
-            } header: {
-                Text("Rozpočet")
-            }
+            if financeStore.plan == nil { budgetSection } else { planSection }
 
             Section {
                 LabeledContent("Uložení", value: storageStatus)
@@ -248,6 +233,50 @@ struct SettingsView: View {
             Text(isOnServer
                 ? "Všechny výdaje, příjmy, předplatná i rozpočet zmizí z tohoto telefonu, ze serveru, z webu i ze všech ostatních zařízení. Týká se to i předplatných zadaných na webu. Pohyby stažené z banky zůstanou. Nejde to vrátit."
                 : "Výdaje, předplatná a rozpočet zmizí z tohoto telefonu. Nejde to vrátit.")
+        }
+    }
+
+    private var budgetSection: some View {
+        Section {
+            TextField("Měsíční rozpočet (Kč)", text: $budgetText)
+                .keyboardType(.decimalPad)
+                .focused($isBudgetFocused)
+                .id(Self.budgetRow)
+            Button("Uložit rozpočet") {
+                let normalized = budgetText.replacingOccurrences(of: ",", with: ".")
+                if let value = Double(normalized), value > 0 {
+                    financeStore.monthlyBudget = value
+                    UINotificationFeedbackGenerator().notificationOccurred(.success)
+                    if isForBudget { dismiss() }
+                }
+            }
+        } header: {
+            Text("Rozpočet")
+        }
+    }
+
+    /// S plánem z webu není v aplikaci co vyplňovat, rozpočet z něj vychází sám.
+    private var planSection: some View {
+        let finance = DashboardFinance(store: financeStore)
+        let page = finance.awaitsPayday ? "dashboard" : "user/onboarding?znovu=1"
+        return Section {
+            if let daily = finance.safeDaily {
+                LabeledContent("Na den", value: SkrblaTheme.formatCurrency(daily))
+                LabeledContent(
+                    finance.remainingBudget < 0 ? "\(finance.deadline.sentenceStart) chybí" : "\(finance.deadline.sentenceStart) zbývá",
+                    value: SkrblaTheme.formatCurrency(abs(finance.remainingBudget))
+                )
+            }
+            Button(finance.awaitsPayday ? "Potvrdit výplatu na webu" : "Upravit plán na webu") {
+                if let url = ServerConfig.page(page) { openURL(url) }
+            }
+            .id(Self.budgetRow)
+        } header: {
+            Text("Rozpočet")
+        } footer: {
+            Text(finance.awaitsPayday
+                ? "Přišla výplata? Potvrď ji a řeknu ti, kolik můžeš do další utratit."
+                : "Počítám podle plánu z webu. Platby a spoření už jsou pryč, tohle je čistě na život.")
         }
     }
 

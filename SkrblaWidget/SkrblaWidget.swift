@@ -22,7 +22,10 @@ struct SummaryEntry: TimelineEntry {
     var day: WidgetSummary.Day? { summary?.day(at: date) }
     var monthlyBudget: Double { summary?.monthlyBudget ?? 0 }
     var mood: MascotMood { MascotMood(day: day, monthlyBudget: monthlyBudget, date: date) }
-    var line: String { isPoked ? mood.pokedLine : mood.line(at: date) }
+    var line: String {
+        let awaitsPayday = day?.awaitsPayday == true
+        return isPoked && !awaitsPayday ? mood.pokedLine : mood.line(at: date, awaitsPayday: awaitsPayday)
+    }
 
     /// Ukázka pro galerii widgetů.
     static let sample = preview(spent: 254, limit: 620, monthSpent: 12_400)
@@ -113,7 +116,7 @@ struct SkrblaWidgetEntryView: View {
         let today = entry.day.flatMap { day in day.limit.map { LimitUse(spent: day.spent, limit: $0) } }
         switch family {
         case .accessoryCircular: CircularView(spent: spent, today: today)
-        case .accessoryRectangular: RectangularView(spent: spent, today: today)
+        case .accessoryRectangular: RectangularView(spent: spent, today: today, awaitsPayday: entry.day?.awaitsPayday == true)
         case .accessoryInline: InlineView(spent: spent, today: today)
         default: MascotCard(entry: entry, family: family)
         }
@@ -366,6 +369,7 @@ private struct CircularView: View {
 private struct RectangularView: View {
     let spent: Double?
     let today: LimitUse?
+    let awaitsPayday: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
@@ -385,7 +389,7 @@ private struct RectangularView: View {
                     .font(.headline)
                     .privacySensitive()
                     .widgetAccentable()
-                Text("Nastav si rozpočet")
+                Text(awaitsPayday ? "Přišla výplata?" : "Nastav si rozpočet")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             } else {

@@ -214,6 +214,7 @@ struct TestData {
             ("Lítačka", 3_650, .yearly, .transport, 120, true, ""),
             ("Pojištění domácnosti", 2_890, .yearly, .housing, 260, true, ""),
             ("Vodné a stočné", 1_450, .quarterly, .housing, 45, true, "Záloha"),
+            ("Povinné ručení", 2_340, .halfYearly, .transport, 80, true, ""),
             ("Doména a hosting", 1_188, .yearly, .other, 35, true, ""),
             ("Předplatné s opravdu dlouhým názvem, který se nevejde na řádek", 149, .monthly, .subscriptions, 18, true, ""),
             ("Platba po splatnosti", 199, .monthly, .subscriptions, -6, true, "Datum v minulosti"),

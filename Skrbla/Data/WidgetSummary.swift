@@ -14,13 +14,17 @@ struct WidgetSummary: Codable, Equatable {
         /// Začátek dne, od kterého čísla platí.
         var start: Date
         var spent: Double
-        /// Nil bez nastaveného rozpočtu.
+        /// Nil bez nastaveného rozpočtu a při čekání na výplatu.
         var limit: Double?
+        /// Útrata z rozpočtu, tedy za měsíc nebo od začátku období plánu.
         var monthSpent: Double
+        /// Limit chybí, protože na webu nikdo nepotvrdil výplatu.
+        var awaitsPayday: Bool? = nil
 
         var isOver: Bool { limit.map { spent > $0 } ?? false }
     }
 
+    /// Rozpočet na měsíc nebo na období plánu z webu.
     var monthlyBudget: Double
     /// Po sobě jdoucí dny od začátku týdne.
     var days: [Day]

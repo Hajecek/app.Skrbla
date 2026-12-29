@@ -323,8 +323,9 @@ struct AnalyticsView: View {
     }
 
     private var budgetCard: some View {
-        let budget = financeStore.monthlyBudget
-        let remaining = financeStore.remainingBudget
+        let finance = DashboardFinance(store: financeStore)
+        let budget = finance.budget ?? 0
+        let remaining = max(finance.remainingBudget, 0)
         let blue = ExpenseCategory.transport.color
 
         return Button {
@@ -337,7 +338,7 @@ struct AnalyticsView: View {
                         Spacer()
                         HStack(spacing: 6) {
                             RoundedRectangle(cornerRadius: 2).fill(blue).frame(width: 8, height: 8)
-                            Text(budget > 0 ? "Rozpočet" : "Rozpočet není nastavený")
+                            Text(budget > 0 ? "Rozpočet" : finance.awaitsPayday ? "Čeká na výplatu" : "Rozpočet není nastavený")
                             if budget > 0 {
                                 Text("· \(SkrblaTheme.formatCurrency(budget))").foregroundStyle(.secondary)
                             }

@@ -32,7 +32,7 @@ extension DailyLimitAttributes.ContentState {
             lastAmount: last.amount,
             lastCategory: last.category,
             hidesAmounts: hidesAmounts,
-            isBroke: finance.monthSpent >= finance.monthlyBudget
+            isBroke: finance.remainingBudget <= 0
         )
     }
 }

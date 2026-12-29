@@ -33,8 +33,10 @@ final class DashboardFinance {
 
     let expenses: [Expense]
     let subscriptions: [SubscriptionItem]
+    /// Rozpočet zadaný v aplikaci. Platí, dokud není plán z webu.
     let monthlyBudget: Double
     let monthSpent: Double
+    let webPlan: WebPlan?
     let now: Date
 
     private let calendar = AnalyticsPeriod.calendar
@@ -42,19 +44,20 @@ final class DashboardFinance {
 
     init(
         expenses: [Expense], activeSubscriptions: [SubscriptionItem],
-        monthlyBudget: Double, monthSpent: Double, now: Date = Date()
+        monthlyBudget: Double, monthSpent: Double, webPlan: WebPlan? = nil, now: Date = Date()
     ) {
         self.expenses = expenses
         subscriptions = activeSubscriptions
         self.monthlyBudget = monthlyBudget
         self.monthSpent = monthSpent
+        self.webPlan = webPlan
         self.now = now
     }
 
     convenience init(store: FinanceStore) {
         self.init(
             expenses: store.expenses, activeSubscriptions: store.activeSubscriptions,
-            monthlyBudget: store.monthlyBudget, monthSpent: store.thisMonthSpent
+            monthlyBudget: store.monthlyBudget, monthSpent: store.thisMonthSpent, webPlan: store.plan
         )
     }
 
@@ -169,15 +172,33 @@ final class DashboardFinance {
 
     // MARK: - Rozpočet
 
-    var remainingBudget: Double { monthlyBudget - monthSpent }
+    /// Plán z webu přepočítaný na teď, `nil` = platí rozpočet z aplikace.
+    private(set) lazy var plan = webPlan.map { PlanOutlook($0, expenses: expenses, now: now) }
 
-    /// Dnů do konce měsíce včetně dneška.
+    /// Výplata měla přijít a na webu ji nikdo nepotvrdil. Do té doby limit není.
+    var awaitsPayday: Bool { plan?.awaitsPayday ?? false }
+
+    /// Celá částka na období, `nil` = není rozpočet, nebo se čeká na výplatu.
+    var budget: Double? {
+        if let plan { return plan.awaitsPayday ? nil : plan.total }
+        return monthlyBudget > 0 ? monthlyBudget : nil
+    }
+
+    var budgetSpent: Double { plan?.spent ?? monthSpent }
+
+    var remainingBudget: Double { plan?.remaining ?? monthlyBudget - monthSpent }
+
+    /// Do kdy musí rozpočet vydržet: „do 7. ledna“ podle plánu, jinak „do konce měsíce“.
+    var deadline: String { plan?.deadline ?? "do konce měsíce" }
+
+    /// Dnů do konce období včetně dneška.
     var daysLeft: Int {
-        max(calendar.dateComponents([.day], from: calendar.startOfDay(for: now), to: period(.month).end).day ?? 1, 1)
+        plan?.daysLeft ?? max(calendar.dateComponents([.day], from: calendar.startOfDay(for: now), to: period(.month).end).day ?? 1, 1)
     }
 
     /// Stejný výpočet jako v odpovědi asistenta na rozpočet.
     var safeDaily: Double? {
+        if let plan { return plan.daily }
         guard monthlyBudget > 0 else { return nil }
         return (max(remainingBudget, 0) / Double(daysLeft)).rounded(.down)
     }
@@ -186,13 +207,14 @@ final class DashboardFinance {
         expenses.filter { $0.kind == .expense && calendar.isDate($0.date, inSameDayAs: now) }
     }
 
-    /// Dnešní výdaje, které se počítají do limitu.
-    var todayCounted: [Expense] { todayEntries.filter { !$0.isExcludedFromAnalytics } }
+    /// Dnešní výdaje, které se počítají do limitu. Pravidelné platby plán odečetl už předem.
+    var todayCounted: [Expense] { todayEntries.filter { webPlan?.counts($0) ?? !$0.isExcludedFromAnalytics } }
 
     var todaySpent: Double { todayCounted.reduce(0) { $0 + $1.amount } }
 
     /// Kolik na dnešek vycházelo, než se dnes začalo utrácet.
     var todayLimit: Double? {
+        if let plan { return plan.limit(on: calendar.startOfDay(for: now)) }
         guard monthlyBudget > 0 else { return nil }
         let beforeToday = remainingBudget + todayEntries.reduce(0) { $0 + $1.amount }
         return (max(beforeToday, 0) / Double(daysLeft)).rounded(.down)
@@ -210,7 +232,9 @@ final class DashboardFinance {
     // MARK: - Postřehy
 
     private var engine: AssistantEngine {
-        AssistantEngine(expenses: expenses, subscriptions: subscriptions, monthlyBudget: monthlyBudget, now: now)
+        AssistantEngine(
+            expenses: expenses, subscriptions: subscriptions, monthlyBudget: monthlyBudget, webPlan: webPlan, now: now
+        )
     }
 
     private(set) lazy var savingTip = engine.answer(to: "Kde se dá ušetřit?")

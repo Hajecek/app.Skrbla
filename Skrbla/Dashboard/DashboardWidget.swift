@@ -98,7 +98,7 @@ enum DashboardWidgetKind: String, Codable, CaseIterable, Identifiable {
         case .today: return "Dnešní výdaje proti dennímu limitu."
         case .categories: return "Kam peníze odcházejí a co se změnilo."
         case .largest: return "Nejdražší položky za zvolené období."
-        case .budget: return "Kolik z měsíčního rozpočtu je vyčerpáno."
+        case .budget: return "Kolik z rozpočtu je vyčerpáno."
         case .forecast: return "Odhad na konec měsíce podle posledních měsíců."
         case .upcoming: return "Nejbližší platby z tvých předplatných."
         case .subscriptions: return "Kolik stojí předplatná měsíčně a ročně."

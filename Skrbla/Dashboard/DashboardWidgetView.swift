@@ -189,9 +189,11 @@ struct DashboardWidgetView: View {
                 Spacer(minLength: 8)
                 if finance.remainingBudget > 0 {
                     caption("Zbývá \(money(finance.remainingBudget))")
-                    caption("Do konce měsíce: \(Self.days(finance.daysLeft))")
+                    caption("\(finance.deadline.sentenceStart): \(Self.days(finance.daysLeft))")
+                } else if finance.remainingBudget < 0, finance.webPlan != nil {
+                    caption("Na platby a spoření chybí \(money(-finance.remainingBudget))")
                 } else {
-                    caption("Měsíční rozpočet je vyčerpaný")
+                    caption(finance.webPlan == nil ? "Měsíční rozpočet je vyčerpaný" : "Víc už \(finance.deadline) nezbývá")
                 }
             }
             .padding(16)
@@ -217,25 +219,25 @@ struct DashboardWidgetView: View {
                 caption("Denní limit \(money(limit))")
             } else {
                 Spacer(minLength: 0)
-                caption("Pro limit si nastav rozpočet")
+                caption(finance.awaitsPayday ? "Limit bude, až potvrdíš výplatu" : "Pro limit si nastav rozpočet")
             }
         }
     }
 
     @ViewBuilder
     private var budget: some View {
-        if finance.monthlyBudget > 0 {
+        if let budget = finance.budget {
             let remaining = finance.remainingBudget
-            let share = finance.monthSpent / finance.monthlyBudget
+            let share = budget > 0 ? finance.budgetSpent / budget : 1
             ringCard(
-                money(finance.monthSpent), share: share,
+                money(finance.budgetSpent), share: share,
                 color: share > 1 ? SkrblaTheme.coral : ExpenseCategory.transport.color
             ) {
-                Text(remaining >= 0 ? "Zbývá \(money(remaining))" : "Přečerpáno o \(money(-remaining))")
+                Text(remaining >= 0 ? "Zbývá \(money(remaining))" : "\(finance.webPlan == nil ? "Přečerpáno o" : "Chybí") \(money(-remaining))")
                     .font(.footnote)
                     .foregroundStyle(remaining >= 0 ? Color.secondary : SkrblaTheme.coral)
                 Spacer(minLength: 0)
-                caption("\(Self.percent(share)) z \(money(finance.monthlyBudget))")
+                caption("\(Self.percent(share)) z \(money(budget))")
             }
         } else {
             noBudget
@@ -245,7 +247,7 @@ struct DashboardWidgetView: View {
     private var noBudget: some View {
         VStack(alignment: .leading, spacing: 8) {
             label(widget.kind.title)
-            empty("Nejdřív si nastav měsíční rozpočet.")
+            empty(finance.awaitsPayday ? "Přišla výplata? Potvrď ji na webu." : "Nejdřív si nastav měsíční rozpočet.")
         }
         .padding(16)
     }

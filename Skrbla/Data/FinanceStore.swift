@@ -31,7 +31,8 @@ final class FinanceStore: ObservableObject {
     private static let budgetKey = "Skrbla.monthlyBudget"
     private static let journalKey = "Skrbla.sync"
     private static let savingKey = "Skrbla.saving"
-    private static let keys = [expensesKey, subscriptionsKey, budgetKey, journalKey, savingKey]
+    private static let planKey = "Skrbla.plan"
+    private static let keys = [expensesKey, subscriptionsKey, budgetKey, journalKey, savingKey, planKey]
     private let dataVersionKey = "Skrbla.dataVersion"
     /// Zvýš při změně, která má jednorázově vymazat lokální data.
     private let currentDataVersion = 1
@@ -78,11 +79,12 @@ final class FinanceStore: ObservableObject {
 
     /// Automatické spoření otevřeného účtu, `nil` = vypnuté. Nastavuje se na webu.
     @Published private(set) var saving: AutoSaving? {
-        didSet {
-            guard !isLoading, saving != oldValue, let owner else { return }
-            // Prázdná hodnota klíč smaže.
-            defaults.set(saving.flatMap { try? JSONEncoder().encode($0) }, forKey: Self.key(Self.savingKey, owner))
-        }
+        didSet { if saving != oldValue { saveFromWeb(saving, Self.savingKey) } }
+    }
+
+    /// Plán otevřeného účtu, `nil` = žádný není. Nastavuje se na webu a má přednost před `monthlyBudget`.
+    @Published private(set) var plan: WebPlan? {
+        didSet { if plan != oldValue { saveFromWeb(plan, Self.planKey) } }
     }
 
     /// Poslední přidaný výdaj a co se z něj odložilo. Vyzvedne si to obrazovka, která výdaj přidala.
@@ -104,7 +106,7 @@ final class FinanceStore: ObservableObject {
         guard owner != self.owner else { return }
         self.owner = owner
         show(owner.map(read) ?? Records())
-        openSaving()
+        openFromWeb()
         openJournal()
         // Starší verze měla jedna data pro všechny. Dostane je jen první účet, který se otevře.
         if owner != nil { takeOver(nil) }
@@ -137,12 +139,13 @@ final class FinanceStore: ObservableObject {
         monthlyBudget = records.monthlyBudget
     }
 
-    private func openSaving() {
+    /// Co se nastavuje jen na webu.
+    private func openFromWeb() {
         isLoading = true
         defer { isLoading = false }
         (addedID, deposit) = (nil, nil)
-        saving = owner.flatMap { defaults.data(forKey: Self.key(Self.savingKey, $0)) }
-            .flatMap { try? JSONDecoder().decode(AutoSaving.self, from: $0) }
+        saving = owner.flatMap { value(Self.savingKey, $0) }
+        plan = owner.flatMap { value(Self.planKey, $0) }
     }
 
     // MARK: - Synchronizace
@@ -334,6 +337,11 @@ final class FinanceStore: ObservableObject {
             if expense.id == addedID { deposit = found }
         }
         if newSaving != saving { saving = newSaving }
+
+        // Server plán spočítal s výdaji, které zná. Podle nich se pozná, co v telefonu přibylo.
+        var newPlan = snapshot.plan
+        newPlan?.counted = snapshot.plan?.sum(serverExpenses)
+        if newPlan != plan { plan = newPlan }
     }
 
     private func keepsTestBudget(_ budget: Double) -> Bool {
@@ -382,15 +390,6 @@ final class FinanceStore: ObservableObject {
 
     var monthlySubscriptionsCost: Double {
         activeSubscriptions.reduce(0) { $0 + $1.monthlyCost }
-    }
-
-    var budgetProgress: Double {
-        guard monthlyBudget > 0 else { return 0 }
-        return min(thisMonthSpent / monthlyBudget, 1)
-    }
-
-    var remainingBudget: Double {
-        max(monthlyBudget - thisMonthSpent, 0)
     }
 
     /// Poslední transakce pro Domů, bez těch, které uživatel z Domů skryl.
@@ -458,13 +457,20 @@ final class FinanceStore: ObservableObject {
         owner.map { "\(name).\($0)" } ?? name
     }
 
+    private func value<T: Decodable>(_ name: String, _ owner: String?) -> T? {
+        defaults.data(forKey: Self.key(name, owner)).flatMap { try? JSONDecoder().decode(T.self, from: $0) }
+    }
+
+    /// Prázdná hodnota klíč smaže.
+    private func saveFromWeb<T: Encodable>(_ value: T?, _ name: String) {
+        guard !isLoading, let owner else { return }
+        defaults.set(value.flatMap { try? JSONEncoder().encode($0) }, forKey: Self.key(name, owner))
+    }
+
     private func read(_ owner: String?) -> Records {
-        func value<T: Decodable>(_ name: String, _ type: T.Type) -> T? {
-            defaults.data(forKey: Self.key(name, owner)).flatMap { try? JSONDecoder().decode(type, from: $0) }
-        }
-        return Records(
-            expenses: value(Self.expensesKey, [Expense].self) ?? [],
-            subscriptions: value(Self.subscriptionsKey, [SubscriptionItem].self) ?? [],
+        Records(
+            expenses: value(Self.expensesKey, owner) ?? [],
+            subscriptions: value(Self.subscriptionsKey, owner) ?? [],
             monthlyBudget: defaults.double(forKey: Self.key(Self.budgetKey, owner))
         )
     }

@@ -72,6 +72,9 @@ enum ServerConfig {
 
     /// Web Skrbly, API leží v jeho složce `api/v1`.
     static var siteURL: URL { baseURL.deletingLastPathComponent().deletingLastPathComponent() }
+
+    /// Stránka webu do prohlížeče. Adresu složenou relativně iOS neotevře, musí být celá.
+    static func page(_ path: String) -> URL? { URL(string: path, relativeTo: siteURL)?.absoluteURL }
 }
 
 @MainActor

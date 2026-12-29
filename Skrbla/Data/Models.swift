@@ -163,6 +163,7 @@ enum BillingCycle: String, Codable, CaseIterable, Identifiable {
     case weekly = "Týdně"
     case monthly = "Měsíčně"
     case quarterly = "Čtvrtletně"
+    case halfYearly = "Pololetně"
     case yearly = "Ročně"
 
     var id: String { rawValue }
@@ -172,6 +173,7 @@ enum BillingCycle: String, Codable, CaseIterable, Identifiable {
         case .weekly: return 52.0 / 12.0
         case .monthly: return 1
         case .quarterly: return 1.0 / 3.0
+        case .halfYearly: return 1.0 / 6.0
         case .yearly: return 1.0 / 12.0
         }
     }

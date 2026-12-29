@@ -303,7 +303,8 @@ struct AssistantView: View {
             let answer = AssistantEngine(
                 expenses: financeStore.expenses,
                 subscriptions: financeStore.subscriptions,
-                monthlyBudget: financeStore.monthlyBudget
+                monthlyBudget: financeStore.monthlyBudget,
+                webPlan: financeStore.plan
             ).reply(to: question)
             withAnimation(.smooth(duration: 0.4)) {
                 messages.removeAll { $0.id == thinking.id }
