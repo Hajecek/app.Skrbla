@@ -56,6 +56,9 @@ struct SkrblaApp: App {
         return scenePhase == .background || (scenePhase == .inactive && wasActiveSinceUnlock && !ownerCheck.isRunning)
     }
 
+    /// Server účet odhlásil. Pod zámkem to počká, odemčení na přihlášení naváže samo.
+    private var leavesAccount: Bool { authState.hasLostSession && !isCovered }
+
     /// Někdo se přihlašuje a čeká, až ho tenhle telefon pustí.
     private var showsLoginRequest: Bool {
         authState.isLoggedIn && authState.hasSeenIntro && !showsWelcome && !isCovered && loginRequests.request != nil
@@ -122,6 +125,7 @@ struct SkrblaApp: App {
                         launchFinished = true
                         wasActiveSinceUnlock = UIApplication.shared.applicationState == .active
                         if isLocked { ownerCheck.passed() }
+                        authState.leaveLostAccount()
                         if authState.isLoggedIn { sessionUnlock.unlock() }
                     } onHidden: { [coverID] in
                         if coverID == self.coverID { showsCover = false }
@@ -171,6 +175,9 @@ struct SkrblaApp: App {
             }
             .onChange(of: needsPrivacyCover) { _, isNeeded in
                 PrivacyCover.shared.setVisible(isNeeded)
+            }
+            .onChange(of: leavesAccount) { _, leaves in
+                if leaves { authState.leaveLostAccount() }
             }
             .onChange(of: showsLoginRequest) { _, isShown in
                 LoginRequestWindow.shared.setVisible(isShown, animated: !isCovered)

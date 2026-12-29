@@ -16,7 +16,10 @@ final class AuthState: ObservableObject {
     private static let guestEmail = "host@skrbla.local"
     private let appleSignIn = AppleSignIn()
     private let googleSignIn = GoogleSignIn()
-    private let introLog = IntroLog()
+    private let introLog: IntroLog
+    private let server: ServerSession
+    private let finance: FinanceStore
+    private let defaults: UserDefaults
 
     @Published var isBusy = false
     @Published var authError: String?
@@ -29,7 +32,7 @@ final class AuthState: ObservableObject {
 
     @Published private(set) var isLoggedIn: Bool {
         didSet {
-            UserDefaults.standard.set(isLoggedIn, forKey: loggedInKey)
+            defaults.set(isLoggedIn, forKey: loggedInKey)
             if !isLoggedIn {
                 currentUser = nil
             }
@@ -39,18 +42,22 @@ final class AuthState: ObservableObject {
     @Published private(set) var currentUser: LocalUser? {
         didSet {
             if let user = currentUser, let data = try? JSONEncoder().encode(user) {
-                UserDefaults.standard.set(data, forKey: userKey)
+                defaults.set(data, forKey: userKey)
             } else {
-                UserDefaults.standard.removeObject(forKey: userKey)
+                defaults.removeObject(forKey: userKey)
             }
-            FinanceStore.shared.open(currentUser?.owner)
+            finance.open(currentUser?.owner)
             hasSeenIntro = introLog.isDone(for: currentUser?.owner)
         }
     }
 
-    init() {
-        self.isLoggedIn = UserDefaults.standard.bool(forKey: loggedInKey)
-        if let data = UserDefaults.standard.data(forKey: userKey),
+    init(server: ServerSession = .shared, finance: FinanceStore = .shared, defaults: UserDefaults = .standard) {
+        self.server = server
+        self.finance = finance
+        self.defaults = defaults
+        introLog = IntroLog(defaults: defaults)
+        self.isLoggedIn = defaults.bool(forKey: loggedInKey)
+        if let data = defaults.data(forKey: userKey),
            let user = try? JSONDecoder().decode(LocalUser.self, from: data) {
             self.currentUser = user
         } else {
@@ -58,16 +65,16 @@ final class AuthState: ObservableObject {
         }
         // Uživatel ze starší verze ještě vlastníka dat nemá.
         if isLoggedIn, var user = currentUser, user.owner == nil {
-            let owner = ServerSession.shared.user?.id
+            let owner = server.user?.id
                 ?? (user.email == Self.guestEmail ? LocalUser.guestOwner : LocalUser.localOwnerPrefix + user.email)
-            DashboardStore.rename(from: user.email, to: owner)
+            DashboardStore.rename(from: user.email, to: owner, defaults: defaults)
             user.owner = owner
             currentUser = user
             // V initu se `didSet` nevolá.
-            UserDefaults.standard.set(try? JSONEncoder().encode(user), forKey: userKey)
+            defaults.set(try? JSONEncoder().encode(user), forKey: userKey)
         }
         let owner = isLoggedIn ? currentUser?.owner : nil
-        FinanceStore.shared.open(owner)
+        finance.open(owner)
         introLog.adoptShared(for: owner)
         hasSeenIntro = introLog.isDone(for: owner)
     }
@@ -88,12 +95,12 @@ final class AuthState: ObservableObject {
 
     /// Přihlášení účtem na serveru. Vrátí text chyby, nebo `nil`.
     func logIn(email: String, password: String) async -> String? {
-        await connect { try await ServerSession.shared.logIn(email: email, password: password) }
+        await connect { try await server.logIn(email: email, password: password) }
     }
 
     func register(firstName: String, lastName: String, email: String, password: String) async -> String? {
         await connect {
-            try await ServerSession.shared.register(firstName: firstName, lastName: lastName, email: email, password: password)
+            try await server.register(firstName: firstName, lastName: lastName, email: email, password: password)
         }
     }
 
@@ -117,7 +124,7 @@ final class AuthState: ObservableObject {
     func checkApproval() async -> ApprovalAnswer {
         guard let approval else { return .done }
         do {
-            guard let account = try await ServerSession.shared.finishLogIn(approval) else { return .waiting }
+            guard let account = try await server.finishLogIn(approval) else { return .waiting }
             self.approval = nil
             open(account)
             return .done
@@ -133,7 +140,7 @@ final class AuthState: ObservableObject {
     /// Záchranný kód místo starého telefonu. Vrátí text chyby, nebo `nil`.
     func recover(with code: String) async -> String? {
         guard let approval else { return nil }
-        return await connect { try await ServerSession.shared.recover(approval, code: code) }
+        return await connect { try await server.recover(approval, code: code) }
     }
 
     func cancelApproval(because message: String? = nil) {
@@ -144,10 +151,10 @@ final class AuthState: ObservableObject {
     private func open(_ account: ServerUser) {
         guard !isLoggedIn || currentUser?.owner != account.id else { return }
         // Starší verze držela rozložení Domů podle e-mailu.
-        DashboardStore.rename(from: account.email, to: account.id)
+        DashboardStore.rename(from: account.email, to: account.id, defaults: defaults)
         if isLoggedIn, var user = currentUser, let old = user.owner, !LocalUser.isServerOwner(old) {
             // Host si k datům v telefonu založil účet, takže patří jemu.
-            DashboardStore.rename(from: old, to: account.id)
+            DashboardStore.rename(from: old, to: account.id, defaults: defaults)
             introLog.move(from: old, to: account.id)
             if Self.isPlaceholder(user.email) {
                 user.name = account.displayName
@@ -155,7 +162,7 @@ final class AuthState: ObservableObject {
             }
             user.owner = account.id
             currentUser = user
-            FinanceStore.shared.takeOver(old)
+            finance.takeOver(old)
         } else {
             if isLoggedIn { accountSwitches += 1 }
             setLoggedIn(true, user: LocalUser(name: account.displayName, email: account.email, owner: account.id))
@@ -180,9 +187,22 @@ final class AuthState: ObservableObject {
     }
 
     func logOut() {
-        ServerSession.shared.logOut()
+        server.logOut()
         setLoggedIn(false)
         authError = nil
+    }
+
+    /// Účet je ze serveru, ale přihlášení k němu telefon nemá. Napůl by aplikace zůstat neměla:
+    /// zprávy ani fotka by v ní nebyly a výdaje by se neukládaly.
+    var hasLostSession: Bool {
+        isLoggedIn && LocalUser.isServerOwner(currentUser?.owner) && server.isSignedOut
+    }
+
+    /// Dokončí odhlášení, které začal server. Výdaje v telefonu počkají na další přihlášení.
+    func leaveLostAccount() {
+        guard hasLostSession else { return }
+        setLoggedIn(false)
+        authError = ServerError.signedOut.message
     }
 
     func signInWithApple() async {
@@ -194,14 +214,14 @@ final class AuthState: ObservableObject {
             } else {
                 self.saveAppleName(identity)
             }
-            return await self.connect { try await ServerSession.shared.logIn(apple: identity) }
+            return await self.connect { try await server.logIn(apple: identity) }
         }
     }
 
     func signInWithGoogle() async {
         await signIn(failure: "Přihlášení přes Google se nepovedlo. Zkus to znovu.") {
             let ticket = try await self.googleSignIn.signIn()
-            return await self.connect { try await ServerSession.shared.logIn(google: ticket) }
+            return await self.connect { try await server.logIn(google: ticket) }
         }
     }
 
@@ -226,7 +246,7 @@ final class AuthState: ObservableObject {
     }
 
     private var appleProfiles: [String: AppleProfile] {
-        UserDefaults.standard.data(forKey: appleProfilesKey)
+        defaults.data(forKey: appleProfilesKey)
             .flatMap { try? JSONDecoder().decode([String: AppleProfile].self, from: $0) } ?? [:]
     }
 
@@ -241,7 +261,7 @@ final class AuthState: ObservableObject {
         let name = [identity.givenName, identity.familyName].filter { !$0.isEmpty }.joined(separator: " ")
         profiles[identity.userID] = AppleProfile(name: name)
         if let data = try? JSONEncoder().encode(profiles) {
-            UserDefaults.standard.set(data, forKey: appleProfilesKey)
+            defaults.set(data, forKey: appleProfilesKey)
         }
     }
 }

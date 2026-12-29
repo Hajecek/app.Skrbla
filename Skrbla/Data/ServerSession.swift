@@ -8,6 +8,7 @@
 import Combine
 import Foundation
 import Security
+import UIKit
 
 struct ServerUser: Codable, Equatable {
     var id: String
@@ -97,10 +98,14 @@ final class ServerSession: ObservableObject {
     @Published private(set) var user: ServerUser?
     private var stored: Stored? {
         didSet {
-            Keychain.save(stored.flatMap { try? JSONEncoder().encode($0) })
+            vault.save(stored.flatMap { try? JSONEncoder().encode($0) })
+            isUnreadable = false
             if user != stored?.user { user = stored?.user }
         }
     }
+    private let vault: SessionVault
+    /// Uložené přihlášení se nepodařilo přečíst. Neznamená to, že tam není.
+    private var isUnreadable = false
     /// Souběžné požadavky čekají na jedno obnovení, starý token platí jen jednou.
     private var refreshing: Task<Stored, Error>?
     private var registeredPush: String?
@@ -108,20 +113,26 @@ final class ServerSession: ObservableObject {
     /// Přílohy: na pomalé síti smí být delší ticho.
     private let mediaHTTP: URLSession
 
-    private init() {
-        let configuration = URLSessionConfiguration.ephemeral
+    init(vault: SessionVault = .keychain, configuration: URLSessionConfiguration = .ephemeral, defaults: UserDefaults = .standard) {
+        self.vault = vault
         configuration.timeoutIntervalForRequest = 15
         http = URLSession(configuration: configuration)
         configuration.timeoutIntervalForRequest = 60
         mediaHTTP = URLSession(configuration: configuration)
-        // Keychain přežije smazání aplikace, přihlášení v ní ne.
-        if UserDefaults.standard.bool(forKey: "Skrbla.isLoggedIn") {
-            stored = Keychain.load().flatMap { try? JSONDecoder().decode(Stored.self, from: $0) }
+        let saved = vault.load()
+        isUnreadable = saved == .unreadable
+        if defaults.bool(forKey: "Skrbla.isLoggedIn") {
+            if case .login(let data) = saved { stored = try? JSONDecoder().decode(Stored.self, from: data) }
             user = stored?.user
-        } else {
-            Keychain.save(nil)
+        } else if !isUnreadable {
+            // Keychain přežije smazání aplikace, přihlášení v ní ne. Co nejde přečíst, se ale maže omylem:
+            // než se telefon po zapnutí poprvé odemkne, tváří se odhlášeně i nastavení.
+            vault.save(nil)
         }
     }
+
+    /// Telefon žádné přihlášení k serveru nemá. Buď ho server ukončil, nebo se do telefonu nedostalo ze zálohy.
+    var isSignedOut: Bool { stored == nil && !isUnreadable }
 
     // MARK: - Účet
 
@@ -353,19 +364,38 @@ final class ServerSession: ObservableObject {
         guard stored?.accessToken == old.accessToken else { return }
         if let refreshing { return _ = try await refreshing.value }
         let task = Task { @MainActor in
-            defer { refreshing = nil }
+            // Zavřít aplikaci uprostřed výměny znamená přijít o odpověď s novým přihlášením.
+            let release = Self.stayAwake()
+            defer {
+                refreshing = nil
+                release()
+            }
             do {
                 let renewed = try await renew(old)
                 // Mezitím se uživatel mohl odhlásit.
                 if stored?.accessToken == old.accessToken { stored = renewed }
                 return renewed
-            } catch let error as ServerError where error.status == 401 {
+            } catch let error as ServerError where error.code == "invalid_refresh" {
+                // Jen tohle řekne server Skrbly. Jiná 401 může být třeba z Wi-Fi v hotelu.
                 if stored?.accessToken == old.accessToken { end() }
                 throw ServerError.signedOut
             }
         }
         refreshing = task
         _ = try await task.value
+    }
+
+    /// Systém nechá aplikaci i na pozadí doběhnout. Vrací, čím se to ukončí.
+    private static func stayAwake() -> () -> Void {
+        let app = UIApplication.shared
+        var task = UIBackgroundTaskIdentifier.invalid
+        let end = {
+            guard task != .invalid else { return }
+            app.endBackgroundTask(task)
+            task = .invalid
+        }
+        task = app.beginBackgroundTask(withName: "session-refresh") { end() }
+        return end
     }
 
     private func renew(_ old: Stored) async throws -> Stored {
@@ -431,6 +461,16 @@ final class ServerSession: ObservableObject {
     }
 }
 
+/// Kde přihlášení přečká vypnutí aplikace. Testy si dosadí vlastní.
+struct SessionVault {
+    enum Content: Equatable { case login(Data), nothing, unreadable }
+
+    var load: () -> Content
+    var save: (Data?) -> Void
+
+    static let keychain = SessionVault(load: Keychain.load, save: Keychain.save)
+}
+
 /// Jediná položka: přihlášení k serveru. Nezálohuje se na jiná zařízení.
 private enum Keychain {
     private static var query: [String: Any] {
@@ -439,20 +479,28 @@ private enum Keychain {
          kSecAttrAccount as String: "server"]
     }
 
-    static func load() -> Data? {
+    static func load() -> SessionVault.Content {
         var result: CFTypeRef?
         let request = query.merging([kSecReturnData as String: true]) { $1 }
-        guard SecItemCopyMatching(request as CFDictionary, &result) == errSecSuccess else { return nil }
-        return result as? Data
+        switch SecItemCopyMatching(request as CFDictionary, &result) {
+        case errSecSuccess: return (result as? Data).map { .login($0) } ?? .nothing
+        case errSecItemNotFound: return .nothing
+        default: return .unreadable
+        }
     }
 
     static func save(_ data: Data?) {
-        SecItemDelete(query as CFDictionary)
-        guard let data else { return }
-        let item = query.merging([
+        guard let data else {
+            SecItemDelete(query as CFDictionary)
+            return
+        }
+        let value: [String: Any] = [
             kSecValueData as String: data,
             kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-        ]) { $1 }
-        SecItemAdd(item as CFDictionary, nil)
+        ]
+        // Přepíše se na místě. Kdyby se smazalo a založilo znovu, mohla by aplikace skončit mezi tím.
+        if SecItemUpdate(query as CFDictionary, value as CFDictionary) == errSecItemNotFound {
+            SecItemAdd(query.merging(value) { $1 } as CFDictionary, nil)
+        }
     }
 }
