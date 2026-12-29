@@ -92,6 +92,11 @@ struct LaunchView: View {
                 autoPromptUsed = false
                 retriesLeft = 2
             }
+            .onChange(of: hasNothingToUnlock) { _, isPointless in
+                guard isPointless else { return }
+                stage = .done
+                Task { await reveal() }
+            }
             .onChange(of: shouldAutoPrompt, initial: true) { _, should in
                 guard should else { return }
                 autoPromptUsed = true
@@ -286,6 +291,9 @@ struct LaunchView: View {
     private var shouldAutoPrompt: Bool {
         locked && stage == .waiting && !autoPromptUsed && scenePhase == .active
     }
+
+    /// Účet mezitím na dálku odhlásil web. Zámek nemá co chránit a sám by nezmizel.
+    private var hasNothingToUnlock: Bool { !locked && stage == .waiting }
 
     private func startAuthentication(with requested: DeviceUnlock.Method) {
         guard stage == .waiting else { return }

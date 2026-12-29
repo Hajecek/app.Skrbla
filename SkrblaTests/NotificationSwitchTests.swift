@@ -23,6 +23,7 @@ final class NotificationSwitchTests {
         var whileAsking: () -> Void = {}
         private(set) var isSignedOn = false
         private(set) var token: String?
+        static let signOut = "Odhlášeno na dálku"
         /// Oznámení, která už v telefonu leží.
         var delivered: [String] = []
         private var issued = 0
@@ -47,7 +48,7 @@ final class NotificationSwitchTests {
                     if !self.isOffline { self.token = nil }
                     done(!self.isOffline)
                 },
-                clearDelivered: { self.delivered = [] }
+                clearDelivered: { keepsSignOut in self.delivered.removeAll { !keepsSignOut || $0 != Self.signOut } }
             )
         }
 
@@ -196,6 +197,17 @@ final class NotificationSwitchTests {
         await app.setNotifications(false)
         #expect(phone.delivered == ["Nová zpráva"])
         await logOut(of: app)
+        #expect(phone.delivered.isEmpty)
+    }
+
+    /// Jinak by zmizelo dřív, než si ho kdo přečte. S dalším účtem už ale nesouvisí.
+    @Test func noticeAboutRemoteSignOutStaysUntilTheNextLogin() async {
+        let phone = Phone(isAllowed: true)
+        let app = await launch(on: phone)
+        phone.delivered = ["Nová zpráva", Phone.signOut]
+        await logOut(of: app)
+        #expect(phone.delivered == [Phone.signOut])
+        await logIn(to: app, on: phone)
         #expect(phone.delivered.isEmpty)
     }
 

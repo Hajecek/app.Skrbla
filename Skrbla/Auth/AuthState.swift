@@ -10,6 +10,8 @@ import Foundation
 
 @MainActor
 final class AuthState: ObservableObject {
+    static let shared = AuthState()
+
     private let loggedInKey = "Skrbla.isLoggedIn"
     private let userKey = "Skrbla.currentUser"
     private let appleProfilesKey = "Skrbla.appleProfiles"
@@ -208,6 +210,16 @@ final class AuthState: ObservableObject {
         setLoggedIn(false)
         authError = ServerError.signedOut.message
     }
+
+    /// Web oznámil, že telefon odhlásil. Oznámení mohlo přijít pozdě, rozhoduje proto server.
+    /// Na odemčení se nečeká. Vrátí, jestli je telefon odhlášený.
+    func leaveIfSignedOut() async -> Bool {
+        if !hasLostSession { await server.verify() }
+        leaveLostAccount()
+        return !isLoggedIn
+    }
+
+    nonisolated static func isSignOut(_ userInfo: [AnyHashable: Any]) -> Bool { userInfo["type"] as? String == "signed_out" }
 
     func signInWithApple() async {
         await signIn(failure: "Přihlášení přes Apple se nepovedlo. Zkus to znovu.") {

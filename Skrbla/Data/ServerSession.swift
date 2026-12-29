@@ -134,6 +134,11 @@ final class ServerSession: ObservableObject {
     /// Telefon žádné přihlášení k serveru nemá. Buď ho server ukončil, nebo se do telefonu nedostalo ze zálohy.
     var isSignedOut: Bool { stored == nil && !isUnreadable }
 
+    /// Zeptá se serveru, jestli přihlášení ještě platí. Když ho server odmítne, změní se `isSignedOut`.
+    func verify() async {
+        let _: Empty? = try? await send("GET", "login-requests")
+    }
+
     // MARK: - Účet
 
     @discardableResult

@@ -113,6 +113,42 @@ final class LostSessionTests {
         #expect(saved == before)
     }
 
+    // MARK: - Odhlášení na dálku
+
+    /// Oznámení z webu probudí aplikaci na pozadí, nikdo ji neotevřel ani neodemkl.
+    @Test func remoteSignOutLeavesTheAccountRightAway() async {
+        signIn()
+        expire(refresh: (401, #"{"error":{"code":"invalid_refresh","message":"Neplatný."}}"#))
+        let auth = launch().auth
+        #expect(await auth.leaveIfSignedOut())
+        #expect(!auth.isLoggedIn && !auth.showsFinance)
+        #expect(auth.authError == ServerError.signedOut.message)
+        #expect(!launch().auth.isLoggedIn)
+    }
+
+    /// Oznámení mohlo dorazit pozdě, až po novém přihlášení. Rozhoduje server, ne oznámení.
+    @Test(arguments: [(200, "{}"), (500, ""), (503, "<html>")])
+    func lateOrUnconfirmedNoticeKeepsTheAccount(status: Int, body: String) async {
+        signIn()
+        FakeServer.answer = { _, _ in (status, body) }
+        let auth = launch().auth
+        #expect(await !auth.leaveIfSignedOut())
+        #expect(auth.isLoggedIn && auth.showsFinance)
+    }
+
+    @Test func guestIgnoresTheNotice() async {
+        signIn(as: LocalUser.guestOwner)
+        saved = .nothing
+        let auth = launch().auth
+        #expect(await !auth.leaveIfSignedOut())
+        #expect(auth.isLoggedIn)
+    }
+
+    @Test func onlyTheSignOutNoticeSignsOut() {
+        #expect(AuthState.isSignOut(["type": "signed_out"]))
+        #expect(!AuthState.isSignOut(["type": "login"]) && !AuthState.isSignOut([:]))
+    }
+
     // MARK: - Spuštění
 
     /// Telefon obnovený ze zálohy, nebo starší verze, která už napůl přihlášená je.

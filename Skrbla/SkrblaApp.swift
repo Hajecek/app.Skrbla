@@ -12,7 +12,7 @@ private let appearanceModeKey = "settings.appearance.mode"
 @main
 struct SkrblaApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
-    @StateObject private var authState = AuthState()
+    @StateObject private var authState = AuthState.shared
     @StateObject private var sessionUnlock = SessionUnlockState()
     @ObservedObject private var serverSession = ServerSession.shared
     @State private var loginRequests = LoginRequests.shared

@@ -28,8 +28,8 @@ struct PushDesk {
     var signOff: @MainActor () -> Void
     /// Zneplatní token, podle kterého telefon zná server. `false` = Firebase se o tom nedozvěděla.
     var dropToken: @MainActor (_ done: @escaping @MainActor (Bool) -> Void) -> Void
-    /// Uklidí oznámení, která už v telefonu leží.
-    var clearDelivered: @MainActor () -> Void
+    /// Uklidí oznámení, která už v telefonu leží. Zprávu o odhlášení na dálku umí nechat.
+    var clearDelivered: @MainActor (_ keepsSignOut: Bool) async -> Void
 }
 
 extension PushDesk {
@@ -51,7 +51,12 @@ extension PushDesk {
                 Task { @MainActor in done(PushDesk.isTokenGone(after: error)) }
             }
         },
-        clearDelivered: { UNUserNotificationCenter.current().removeAllDeliveredNotifications() }
+        clearDelivered: { keepsSignOut in
+            let center = UNUserNotificationCenter.current()
+            let old = await center.deliveredNotifications()
+                .filter { !keepsSignOut || !AuthState.isSignOut($0.request.content.userInfo) }
+            center.removeDeliveredNotifications(withIdentifiers: old.map(\.request.identifier))
+        }
     )
 
     /// Vlastní chybu hlásí Firebase, když není co rušit. Každá jiná znamená, že se k ní požadavek nedostal.
@@ -137,8 +142,12 @@ class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDele
     @discardableResult
     func accountChanged() -> Task<Void, Never> {
         retireToken()
-        desk.clearDelivered()
-        return Task { await refreshNotifications() }
+        // Proč je telefon odhlášený, má zůstat k přečtení do dalšího přihlášení.
+        let keepsSignOut = !defaults.bool(forKey: loggedInKey)
+        return Task {
+            await desk.clearDelivered(keepsSignOut)
+            await refreshNotifications()
+        }
     }
 
     /// Bez signálu starý token nezanikne. Po návratu do aplikace se zruší znovu.
@@ -295,6 +304,17 @@ class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDele
             object: nil,
             userInfo: userInfo as? [String: Any]
         )
+        if AuthState.isSignOut(userInfo) {
+            Task { @MainActor in
+                guard await AuthState.shared.leaveIfSignedOut() else { return completionHandler(.noData) }
+                // Na pozadí nemusí být žádná obrazovka, která by si odhlášení všimla.
+                WidgetSync.shared.start(store: .shared, isSignedIn: false)
+                await LiveActivityManager.shared.signOut()
+                await accountChanged().value
+                completionHandler(.newData)
+            }
+            return
+        }
         if ChatStore.person(from: userInfo) != nil {
             Task { @MainActor in
                 // Dotaz na server pisateli potvrdí doručení, i když je aplikace na pozadí.

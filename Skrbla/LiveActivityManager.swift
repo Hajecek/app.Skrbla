@@ -89,6 +89,16 @@ final class LiveActivityManager {
         sync()
     }
 
+    /// Odhlášení na pozadí. Počká, až aktivita zmizí, systém aplikaci hned potom uspí.
+    func signOut() async {
+        isSignedIn = false
+        pending = nil
+        reaction?.cancel()
+        for activity in Activity<DailyLimitAttributes>.activities {
+            await activity.end(nil, dismissalPolicy: .immediate)
+        }
+    }
+
     /// Po změně v nastavení. Zapnutí aktivitu ukáže hned, pokud už se dnes utrácelo.
     func settingsChanged(startsNow: Bool = false) {
         sync(startsNow: startsNow)
