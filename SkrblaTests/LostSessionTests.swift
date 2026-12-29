@@ -22,6 +22,7 @@ final class LostSessionTests {
         finance = FinanceStore(defaults: defaults)
         FakeServer.answer = { _, _ in (500, "") }
         FakeServer.calls = []
+        FakeServer.agent = nil
     }
 
     deinit { UserDefaults.standard.removePersistentDomain(forName: suite) }
@@ -184,6 +185,18 @@ final class LostSessionTests {
         #expect(saved == .nothing)
     }
 
+    // MARK: - Ze kterého telefonu
+
+    /// Podle hlavičky ukazuje profil na webu, kde všude je účet přihlášený.
+    @Test func serverLearnsWhichDeviceIsAsking() async throws {
+        signIn()
+        FakeServer.answer = { _, _ in (200, "{}") }
+        try await ask(launch().server)
+        let agent = try #require(FakeServer.agent)
+        // Jen označení modelu. Název telefonu serveru nepatří, bývá v něm jméno člověka.
+        #expect(agent.wholeMatch(of: /Skrbla\/[\d.]+ \((iPhone|iPad)\d+,\d+; iOS [\d.]+\)/) != nil, "\(agent)")
+    }
+
     @Test(arguments: [LocalUser.guestOwner, LocalUser.localOwnerPrefix + "eva@example.test"])
     func accountsOnlyInThePhoneNeedNoLogin(owner: String) {
         signIn(as: owner)
@@ -199,6 +212,7 @@ final class LostSessionTests {
 private final class FakeServer: URLProtocol, @unchecked Sendable {
     nonisolated(unsafe) static var answer: (_ path: String, _ token: String?) -> (Int, String) = { _, _ in (500, "") }
     nonisolated(unsafe) static var calls: [String] = []
+    nonisolated(unsafe) static var agent: String?
 
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
@@ -207,6 +221,7 @@ private final class FakeServer: URLProtocol, @unchecked Sendable {
     override func startLoading() {
         let url = request.url!
         Self.calls.append(url.path.components(separatedBy: "/v1/").last ?? url.path)
+        Self.agent = request.value(forHTTPHeaderField: "User-Agent")
         let (status, body) = Self.answer(url.path, request.value(forHTTPHeaderField: "Authorization"))
         client?.urlProtocol(self, didReceive: HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil)!, cacheStoragePolicy: .notAllowed)
         client?.urlProtocol(self, didLoad: Data(body.utf8))

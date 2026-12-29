@@ -426,9 +426,24 @@ final class ServerSession: ObservableObject {
         var request = URLRequest(url: url)
         request.httpMethod = method
         request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
         if let token { request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
         return request
     }
+
+    /// Čím se telefon představuje, třeba „Skrbla/0.1.0 (iPhone19,2; iOS 27.2)“. Na webu je podle toho v profilu
+    /// vidět, kde všude je účet přihlášený. Posílá se jen model, v názvu telefonu bývá jméno člověka.
+    private static let userAgent: String = {
+        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0"
+        #if targetEnvironment(simulator)
+        let model = ProcessInfo.processInfo.environment["SIMULATOR_MODEL_IDENTIFIER"] ?? "iPhone"
+        #else
+        var system = utsname()
+        uname(&system)
+        let model = withUnsafeBytes(of: &system.machine) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
+        #endif
+        return "Skrbla/\(version) (\(model); iOS \(UIDevice.current.systemVersion))"
+    }()
 
     /// Vrátí tělo úspěšné odpovědi, všechno ostatní je `ServerError`.
     private static func respond(_ call: () async throws -> (Data, URLResponse)) async throws -> Data {
