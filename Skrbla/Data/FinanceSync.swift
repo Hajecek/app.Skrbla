@@ -105,6 +105,28 @@ final class FinanceSync: ObservableObject {
         await task.value
     }
 
+    /// Drobné odložené z právě přidaného výdaje. Výdaj se hned pošle a rozhodne server, spoření mohl mezitím někdo
+    /// na webu vypnout nebo změnit. Bez odpovědi platí poslední známé nastavení.
+    func deposit(for id: UUID, within limit: Duration = .seconds(3)) async -> PocketDeposit? {
+        guard store.addedID == id else { return nil }
+        await withCheckedContinuation { continuation in
+            var waiting: CheckedContinuation<Void, Never>? = continuation
+            func finish() {
+                waiting?.resume()
+                waiting = nil
+            }
+            Task {
+                await sync()
+                finish()
+            }
+            Task {
+                try? await Task.sleep(for: limit)
+                finish()
+            }
+        }
+        return store.takeDeposit(for: id)
+    }
+
     private func run(_ owner: String) async {
         do {
             while true {

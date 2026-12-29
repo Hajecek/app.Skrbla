@@ -61,6 +61,8 @@ struct ManualExpenseFlowView: View {
         // Oba kroky jsou tmavé, aby se displej mezi nimi nerozsvítil.
         .environment(\.colorScheme, .dark)
         .preferredColorScheme(isSettled ? .dark : nil)
+        // Ať je nastavení spoření čerstvé, i kdyby server po uložení neodpověděl včas.
+        .task { await FinanceSync.shared.sync() }
     }
 
     private var details: some View {

@@ -85,7 +85,8 @@ final class FinanceStore: ObservableObject {
         }
     }
 
-    /// Co se odložilo z posledního přidaného výdaje. Vyzvedne si to obrazovka, která výdaj přidala.
+    /// Poslední přidaný výdaj a co se z něj odložilo. Vyzvedne si to obrazovka, která výdaj přidala.
+    private(set) var addedID: UUID?
     private var deposit: PocketDeposit?
 
     init(defaults: UserDefaults = .standard) {
@@ -139,7 +140,7 @@ final class FinanceStore: ObservableObject {
     private func openSaving() {
         isLoading = true
         defer { isLoading = false }
-        deposit = nil
+        (addedID, deposit) = (nil, nil)
         saving = owner.flatMap { defaults.data(forKey: Self.key(Self.savingKey, $0)) }
             .flatMap { try? JSONDecoder().decode(AutoSaving.self, from: $0) }
     }
@@ -252,6 +253,10 @@ final class FinanceStore: ObservableObject {
         if let snapshot = response.snapshot {
             show(snapshot, &updated)
         }
+        // O výdaji, který už server má, rozhodl on.
+        if let addedID, sent.expenses[addedID] != nil, let deposits = response.deposits {
+            deposit = deposits.first { $0.expense == addedID }?.deposit
+        }
         if let version = response.version {
             updated.version = version
             updated.syncedAt = Date()
@@ -325,7 +330,8 @@ final class FinanceStore: ObservableObject {
         // Výdaje přidané během synchronizace server ještě nezapočítal, jinak by jejich drobné z kapsičky na chvíli zmizely.
         var newSaving = snapshot.saving
         for expense in expenses where (journal.expenses[expense.id] ?? 0) > 0 && !journal.known.contains(expense.id) {
-            _ = newSaving?.add(expense)
+            let found = newSaving?.add(expense)
+            if expense.id == addedID { deposit = found }
         }
         if newSaving != saving { saving = newSaving }
     }
@@ -396,13 +402,15 @@ final class FinanceStore: ObservableObject {
 
     func addExpense(_ expense: Expense) {
         expenses.insert(expense, at: 0)
+        addedID = expense.id
         deposit = saving?.add(expense)
     }
 
     /// Drobné odložené z právě přidaného výdaje. Vydá je jen jednou, ať se animace neopakuje při úpravě.
     func takeDeposit(for id: UUID) -> PocketDeposit? {
-        defer { deposit = nil }
-        return deposit?.expenseID == id ? deposit : nil
+        guard addedID == id else { return nil }
+        defer { (addedID, deposit) = (nil, nil) }
+        return deposit
     }
 
     func updateExpense(_ expense: Expense) {

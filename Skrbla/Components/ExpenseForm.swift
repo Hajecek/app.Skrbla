@@ -209,7 +209,7 @@ struct ExpenseForm<Amount: View>: View {
         // Vlna si obrazovku nejdřív vyfotí, pod ní se pak může hned zavřít.
         SaveWave.play(
             from: saveButtonFrame, expense: expense, message: savedMessage,
-            deposit: financeStore.takeDeposit(for: expense.id), scheme: colorScheme
+            deposit: Task { await FinanceSync.shared.deposit(for: expense.id) }, scheme: colorScheme
         )
         focus = nil
         onClose()

@@ -21,8 +21,10 @@ enum SaveWave {
 
     /// - Parameters:
     ///   - source: rámeček tlačítka v souřadnicích okna.
-    ///   - deposit: co se z výdaje odložilo. `nil` = spoření je vypnuté nebo nebylo co odložit.
-    static func play(from source: CGRect, expense: Expense, message: String, deposit: PocketDeposit?, scheme: ColorScheme) {
+    ///   - deposit: co se z výdaje odložilo, server odpoví během animace. `nil` = spoření je vypnuté nebo nebylo co odložit.
+    static func play(
+        from source: CGRect, expense: Expense, message: String, deposit: Task<PocketDeposit?, Never>, scheme: ColorScheme
+    ) {
         guard window == nil, let scene, let key = scene.keyWindow else {
             UINotificationFeedbackGenerator().notificationOccurred(.success)
             return
@@ -32,7 +34,7 @@ enum SaveWave {
             key.drawHierarchy(in: key.bounds, afterScreenUpdates: false)
         }
         show(SaveWaveView(
-            snapshot: snapshot, source: source, expense: expense, message: message, deposit: deposit, onDone: stop
+            snapshot: snapshot, source: source, expense: expense, message: message, answer: deposit, onDone: stop
         ), in: scene) { overlay in
             overlay.overrideUserInterfaceStyle = scheme == .dark ? .dark : .light
             overlay.accessibilityViewIsModal = true
@@ -86,11 +88,12 @@ struct SaveWaveView: View {
     let source: CGRect
     let expense: Expense
     let message: String
-    let deposit: PocketDeposit?
+    let answer: Task<PocketDeposit?, Never>
     let onDone: () -> Void
 
     @State private var isRevealed = false
-    @State private var showsPocket = false
+    /// Drobné, které zrovna padají do kapsičky.
+    @State private var deposit: PocketDeposit?
     @State private var phase = Phase.waiting
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
@@ -124,10 +127,10 @@ struct SaveWaveView: View {
                 // Leží nad vlnou, aby ji shader neohýbal a mince letěla před ní.
                 SavedReceipt(expense: expense, message: message, phase: phase, source: source, screen: geometry.size)
                     // Uvolní místo kapsičce pod sebou.
-                    .offset(y: showsPocket ? -geometry.size.height * 0.125 : 0)
-                    .animation(.spring(duration: 0.55, bounce: 0.2), value: showsPocket)
+                    .offset(y: deposit == nil ? 0 : -geometry.size.height * 0.125)
+                    .animation(.spring(duration: 0.55, bounce: 0.2), value: deposit)
 
-                if let deposit, showsPocket {
+                if let deposit {
                     PocketDrop(
                         deposit: deposit,
                         // Konec částky, od středu horního okraje kapsičky.
@@ -156,20 +159,19 @@ struct SaveWaveView: View {
     private func launch() {
         guard phase == .waiting else { return }
         phase = .flying
-        AccessibilityNotification.Announcement(
-            [message, deposit.map(PocketDrop.spokenText)].compactMap(\.self).joined(separator: ". ")
-        ).post()
+        AccessibilityNotification.Announcement(message).post()
         Task {
             try? await Task.sleep(for: .seconds(reduceMotion ? 0 : 0.5))
             phase = .landed
-            if deposit == nil {
-                try? await Task.sleep(for: .seconds(1.9))
-            } else {
-                // Nejdřív se napočítá částka, pak z ní teprve odpadnou drobné.
-                try? await Task.sleep(for: .seconds(0.8))
-                showsPocket = phase == .landed
-                try? await Task.sleep(for: .seconds(PocketDrop.duration))
+            // Nejdřív se napočítá částka, pak z ní teprve odpadnou drobné.
+            try? await Task.sleep(for: .seconds(0.8))
+            let found = await answer.value
+            guard phase == .landed else { return }
+            if let found {
+                deposit = found
+                AccessibilityNotification.Announcement(PocketDrop.spokenText(found)).post()
             }
+            try? await Task.sleep(for: .seconds(found == nil ? 1.1 : PocketDrop.duration))
             leave()
         }
     }

@@ -3,8 +3,8 @@
 //  Skrbla
 //
 //  Automatické spoření nastavené na webu: každý nový výdaj se zaokrouhlí a rozdíl jde do kapsičky.
-//  Počítá se stejně jako na serveru (`App\Plan\Autosave`), ať je odložení vidět hned a bez připojení.
-//  Platí stav ze serveru, po synchronizaci tenhle odhad nahradí.
+//  O každém výdaji rozhoduje server, nastavení se mohlo na webu mezitím změnit (`FinanceSync.deposit`).
+//  Stejný výpočet tady (`App\Plan\Autosave`) platí, jen dokud server neodpoví nebo není připojení.
 //
 
 import Foundation
@@ -56,4 +56,18 @@ struct PocketDeposit: Equatable {
     /// Kapsička před odložením a po něm.
     let from: AutoSaving.Pocket
     let to: AutoSaving.Pocket
+}
+
+/// Co z poslaného výdaje opravdu odložil server.
+struct ServerDeposit: Decodable {
+    var expense: UUID
+    var amount: Double
+    /// Kapsička po odložení.
+    var pocket: AutoSaving.Pocket
+
+    var deposit: PocketDeposit {
+        var before = pocket
+        before.saved = ((pocket.saved - amount) * 100).rounded() / 100
+        return PocketDeposit(expenseID: expense, amount: amount, from: before, to: pocket)
+    }
 }

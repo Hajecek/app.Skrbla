@@ -87,6 +87,6 @@ final class SplitStore {
         let expense = split.expense(messageID: message.id, from: owner)
         guard split.state == .accepted, !store.expenses.contains(where: { $0.id == expense.id }) else { return }
         store.addExpense(expense)
-        SaveWave.play(store.takeDeposit(for: expense.id))
+        Task { SaveWave.play(await FinanceSync.shared.deposit(for: expense.id)) }
     }
 }

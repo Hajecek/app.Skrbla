@@ -167,6 +167,8 @@ struct TabMenuView: View {
                 guard scenePhase == .active, !launchCoverShown else { return }
                 while !Task.isCancelled {
                     await chatStore.reportActive()
+                    // Co se mezitím změnilo na webu, třeba vypnuté spoření, se ukáže i bez zavření aplikace.
+                    FinanceSync.shared.syncSoon()
                     try? await Task.sleep(for: .seconds(30))
                 }
             }

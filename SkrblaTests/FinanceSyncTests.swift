@@ -30,6 +30,10 @@ final class FinanceSyncTests {
         var hasItems = true
         /// Automatické spoření, `nil` = vypnuté.
         var saving: [String: Any]?
+        /// Co server odložil z každého poslaného výdaje, `nil` = nic.
+        var deposit: [String: Any]?
+        /// Starší server o odložených drobných v odpovědi nic neřekne.
+        var tellsDeposits = true
         /// Co se stane v telefonu, než dorazí odpověď.
         var beforeReply: (() -> Void)?
 
@@ -58,6 +62,11 @@ final class FinanceSyncTests {
             beforeReply?()
             beforeReply = nil
             var answer: [String: Any] = ["rejected": rejected]
+            if tellsDeposits {
+                answer["deposits"] = (body["expenses"] as? [[String: Any]] ?? []).compactMap { record in
+                    deposit?.merging(["expense": record["id"]!]) { $1 }
+                }
+            }
             if body["more"] as? Bool != true {
                 answer["version"] = "v\(requests.count)"
                 // Kategorii příjmu skutečný server nevrací.
@@ -402,6 +411,104 @@ final class FinanceSyncTests {
         #expect(store.takeDeposit(for: coffee.id) == nil)
     }
 
+    /// Aplikace zůstala otevřená a nastavení se mezitím změnilo na webu.
+    @Test func settingChangedOnWebAppliesToNextExpense() async {
+        let server = Server()
+        server.saving = saving()
+        let (store, sync) = phone(server)
+        await sync.sync()
+
+        // Vypnuto: nic neukázat.
+        server.saving = nil
+        let coffee = expense("Káva", amount: 61)
+        store.addExpense(coffee)
+        #expect(await sync.deposit(for: coffee.id) == nil)
+        #expect(store.saving == nil)
+
+        // Zapnuto s jiným krokem a jinou kapsičkou, platí částka i kapsička ze serveru.
+        let bike: [String: Any] = ["id": "p2", "name": "Kolo", "icon": "ball", "saved": 239, "target": 9_000]
+        server.saving = ["step": 100, "free": 500, "spends": true, "pocket": bike]
+        server.deposit = ["amount": 39, "pocket": bike]
+        let lunch = expense("Oběd", amount: 61)
+        store.addExpense(lunch)
+        let deposit = await sync.deposit(for: lunch.id)
+        #expect(deposit?.amount == 39 && deposit?.to.name == "Kolo" && deposit?.from.saved == 200 && deposit?.to.saved == 239)
+        #expect(store.saving?.step == 100 && store.saving?.pocket.saved == 239)
+        // Podruhé už ne, ať se animace neopakuje po úpravě výdaje.
+        #expect(await sync.deposit(for: lunch.id) == nil)
+    }
+
+    @Test func serverDecidesWhatWasSetAside() async {
+        let server = Server()
+        server.saving = saving()
+        let (store, sync) = phone(server)
+        await sync.sync()
+        // Telefon by odložil 4 Kč, server nic, třeba proto, že volné peníze mezitím utratila banka.
+        let lunch = expense("Oběd", amount: 146)
+        store.addExpense(lunch)
+        #expect(await sync.deposit(for: lunch.id) == nil)
+        #expect(store.saving?.pocket.saved == 100)
+
+        // Úprava staršího výdaje se serveru na nic neptá.
+        let count = server.requests.count
+        #expect(await sync.deposit(for: UUID()) == nil)
+        #expect(server.requests.count == count)
+    }
+
+    @Test func withoutServerLastKnownSettingApplies() async {
+        let server = Server()
+        server.saving = saving()
+        let (store, sync) = phone(server)
+        await sync.sync()
+        server.isOffline = true
+        let lunch = expense("Oběd", amount: 146)
+        store.addExpense(lunch)
+        #expect(await sync.deposit(for: lunch.id)?.amount == 4)
+
+        // Starší server drobné v odpovědi nevypisuje.
+        server.isOffline = false
+        server.tellsDeposits = false
+        let coffee = expense("Káva", amount: 61)
+        store.addExpense(coffee)
+        #expect(await sync.deposit(for: coffee.id)?.amount == 39)
+    }
+
+    @Test func slowServerDoesNotHoldTheConfirmation() async {
+        let server = Server()
+        server.saving = saving()
+        let store = FinanceStore(defaults: UserDefaults(suiteName: "\(suite).\(UUID())")!)
+        store.open("jana")
+        var isSlow = false
+        let sync = FinanceSync(store: store) { body in
+            if isSlow { try await Task.sleep(for: .seconds(2)) }
+            return try server.reply(body)
+        } account: { "jana" }
+        await sync.sync()
+        isSlow = true
+        let lunch = expense("Oběd", amount: 146)
+        store.addExpense(lunch)
+        let start = ContinuousClock.now
+        #expect(await sync.deposit(for: lunch.id, within: .milliseconds(200))?.amount == 4)
+        #expect(ContinuousClock.now - start < .seconds(1))
+    }
+
+    @Test func expenseAddedDuringSyncUsesFreshSetting() async {
+        let server = Server()
+        server.saving = saving()
+        let (store, sync) = phone(server)
+        await sync.sync()
+        server.saving = nil
+        let lunch = expense("Oběd", amount: 146)
+        // Odpověď už nese vypnuté spoření, další požadavek ale neprojde.
+        server.beforeReply = {
+            store.addExpense(lunch)
+            server.isOffline = true
+        }
+        await sync.sync()
+        #expect(store.pendingCount == 1)
+        #expect(await sync.deposit(for: lunch.id) == nil)
+    }
+
     @Test func depositFollowsSameRulesAsServer() {
         func add(_ amount: Double, kind: ExpenseKind = .expense, excluded: Bool = false, to json: [String: Any]) throws -> (AutoSaving, PocketDeposit?) {
             var saving = try JSONDecoder().decode(AutoSaving.self, from: JSONSerialization.data(withJSONObject: json))
@@ -433,7 +540,8 @@ final class FinanceSyncTests {
         let store = FinanceStore(defaults: suite)
         store.open("jana")
         await FinanceSync(store: store) { try server.reply($0) } account: { "jana" }.sync()
-        store.addExpense(expense("Oběd", amount: 146))
+        let lunch = expense("Oběd", amount: 146)
+        store.addExpense(lunch)
 
         let restarted = FinanceStore(defaults: suite)
         restarted.open("jana")
@@ -444,6 +552,9 @@ final class FinanceSyncTests {
         #expect(restarted.saving == nil)
         restarted.open("jana")
         #expect(restarted.saving?.pocket.saved == 104)
+        // Drobné, na které se ještě čeká, se v jiném účtu neukážou.
+        store.open("petr")
+        #expect(store.takeDeposit(for: lunch.id) == nil)
     }
 
     @Test func expenseAddedDuringSyncKeepsItsDeposit() async {

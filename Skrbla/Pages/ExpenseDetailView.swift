@@ -432,7 +432,7 @@ struct ExpenseDetailView: View {
         // Účtenka patří k původnímu nákupu.
         copy.items = []
         financeStore.addExpense(copy)
-        SaveWave.play(financeStore.takeDeposit(for: copy.id))
+        Task { SaveWave.play(await FinanceSync.shared.deposit(for: copy.id)) }
         withAnimation(.smooth) { snapshot = copy }
     }
 

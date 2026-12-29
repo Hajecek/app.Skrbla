@@ -55,6 +55,8 @@ struct FinanceSyncResponse: Decodable {
     }
 
     var rejected: [Rejected]
+    /// Co se odložilo z poslaných výdajů. Chybí jen u starší verze serveru.
+    var deposits: [ServerDeposit]?
     var version: String?
     /// Chybí, když se od `version` nic nezměnilo.
     var snapshot: FinanceSnapshot?
