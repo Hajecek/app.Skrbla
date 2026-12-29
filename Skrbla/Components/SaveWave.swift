@@ -3,6 +3,7 @@
 //  Skrbla
 //
 //  Uložení transakce: z tlačítka vyletí mince, vlna za ní odnese formulář a mince dopadne jako fajfka.
+//  Se zapnutým spořením z ní pak odpadnou drobné do kapsičky.
 //
 
 import DistortionWavesKit
@@ -18,14 +19,11 @@ enum SaveWave {
     private static var window: UIWindow?
     private static var resignObserver: (any NSObjectProtocol)?
 
-    /// - Parameter source: rámeček tlačítka v souřadnicích okna.
-    static func play(from source: CGRect, expense: Expense, message: String, scheme: ColorScheme) {
-        guard window == nil,
-              let scene = UIApplication.shared.connectedScenes
-                .compactMap({ $0 as? UIWindowScene })
-                .first(where: { $0.activationState == .foregroundActive }),
-              let key = scene.keyWindow
-        else {
+    /// - Parameters:
+    ///   - source: rámeček tlačítka v souřadnicích okna.
+    ///   - deposit: co se z výdaje odložilo. `nil` = spoření je vypnuté nebo nebylo co odložit.
+    static func play(from source: CGRect, expense: Expense, message: String, deposit: PocketDeposit?, scheme: ColorScheme) {
+        guard window == nil, let scene, let key = scene.keyWindow else {
             UINotificationFeedbackGenerator().notificationOccurred(.success)
             return
         }
@@ -33,19 +31,37 @@ enum SaveWave {
         let snapshot = UIGraphicsImageRenderer(bounds: key.bounds).image { _ in
             key.drawHierarchy(in: key.bounds, afterScreenUpdates: false)
         }
-        let host = UIHostingController(rootView: SaveWaveView(
-            snapshot: snapshot, source: source, expense: expense, message: message, onDone: stop
-        ))
+        show(SaveWaveView(
+            snapshot: snapshot, source: source, expense: expense, message: message, deposit: deposit, onDone: stop
+        ), in: scene) { overlay in
+            overlay.overrideUserInterfaceStyle = scheme == .dark ? .dark : .light
+            overlay.accessibilityViewIsModal = true
+        }
+    }
+
+    /// Jen drobné do kapsičky, když výdaj přibyl bez formuláře. Aplikace se dá dál ovládat.
+    static func play(_ deposit: PocketDeposit?) {
+        guard let deposit, window == nil, let scene else { return }
+        show(PocketDropView(deposit: deposit, onDone: stop), in: scene) { $0.isUserInteractionEnabled = false }
+    }
+
+    private static var scene: UIWindowScene? {
+        UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .first { $0.activationState == .foregroundActive }
+    }
+
+    private static func show(_ view: some View, in scene: UIWindowScene, setUp: (UIWindow) -> Void) {
+        let host = UIHostingController(rootView: view)
         host.view.backgroundColor = .clear
         host.safeAreaRegions = []
 
         let overlay = UIWindow(windowScene: scene)
-        overlay.overrideUserInterfaceStyle = scheme == .dark ? .dark : .light
         // Nad panely, ale pod krytem soukromí (`PrivacyCover`).
         overlay.windowLevel = .alert
         overlay.backgroundColor = .clear
         overlay.rootViewController = host
-        overlay.accessibilityViewIsModal = true
+        setUp(overlay)
         overlay.isHidden = false
         window = overlay
 
@@ -70,9 +86,11 @@ struct SaveWaveView: View {
     let source: CGRect
     let expense: Expense
     let message: String
+    let deposit: PocketDeposit?
     let onDone: () -> Void
 
     @State private var isRevealed = false
+    @State private var showsPocket = false
     @State private var phase = Phase.waiting
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
@@ -105,6 +123,20 @@ struct SaveWaveView: View {
 
                 // Leží nad vlnou, aby ji shader neohýbal a mince letěla před ní.
                 SavedReceipt(expense: expense, message: message, phase: phase, source: source, screen: geometry.size)
+                    // Uvolní místo kapsičce pod sebou.
+                    .offset(y: showsPocket ? -geometry.size.height * 0.125 : 0)
+                    .animation(.spring(duration: 0.55, bounce: 0.2), value: showsPocket)
+
+                if let deposit, showsPocket {
+                    PocketDrop(
+                        deposit: deposit,
+                        // Konec částky, od středu horního okraje kapsičky.
+                        origin: CGSize(width: 66, height: 178 - geometry.size.height * 0.485),
+                        isLeaving: phase == .leaving
+                    )
+                    .padding(.bottom, geometry.size.height * 0.14)
+                    .frame(maxHeight: .infinity, alignment: .bottom)
+                }
             }
         }
         .ignoresSafeArea()
@@ -124,11 +156,20 @@ struct SaveWaveView: View {
     private func launch() {
         guard phase == .waiting else { return }
         phase = .flying
-        AccessibilityNotification.Announcement(message).post()
+        AccessibilityNotification.Announcement(
+            [message, deposit.map(PocketDrop.spokenText)].compactMap(\.self).joined(separator: ". ")
+        ).post()
         Task {
             try? await Task.sleep(for: .seconds(reduceMotion ? 0 : 0.5))
             phase = .landed
-            try? await Task.sleep(for: .seconds(1.9))
+            if deposit == nil {
+                try? await Task.sleep(for: .seconds(1.9))
+            } else {
+                // Nejdřív se napočítá částka, pak z ní teprve odpadnou drobné.
+                try? await Task.sleep(for: .seconds(0.8))
+                showsPocket = phase == .landed
+                try? await Task.sleep(for: .seconds(PocketDrop.duration))
+            }
             leave()
         }
     }
@@ -140,6 +181,28 @@ struct SaveWaveView: View {
             try? await Task.sleep(for: .seconds(0.6))
             onDone()
         }
+    }
+}
+
+/// Kapsička nad spodním okrajem aplikace.
+private struct PocketDropView: View {
+    let deposit: PocketDeposit
+    let onDone: () -> Void
+
+    @State private var isLeaving = false
+
+    var body: some View {
+        PocketDrop(deposit: deposit, origin: CGSize(width: 54, height: -190), isLeaving: isLeaving)
+            .shadow(color: .black.opacity(0.3), radius: 24, y: 12)
+            .padding(.bottom, 120)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+            .task {
+                AccessibilityNotification.Announcement(PocketDrop.spokenText(deposit)).post()
+                try? await Task.sleep(for: .seconds(PocketDrop.duration))
+                isLeaving = true
+                try? await Task.sleep(for: .seconds(0.4))
+                onDone()
+            }
     }
 }
 

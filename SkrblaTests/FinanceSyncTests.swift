@@ -28,6 +28,8 @@ final class FinanceSyncTests {
         var invalid: Set<String> = []
         /// Je na serveru tabulka s položkami účtenek?
         var hasItems = true
+        /// Automatické spoření, `nil` = vypnuté.
+        var saving: [String: Any]?
         /// Co se stane v telefonu, než dorazí odpověď.
         var beforeReply: (() -> Void)?
 
@@ -65,7 +67,9 @@ final class FinanceSyncTests {
                     if hasItems, saved["items"] == nil { saved["items"] = [Any]() }
                     return saved
                 }
-                answer["snapshot"] = ["expenses": shown, "subscriptions": Array(subscriptions.values), "budget": budget]
+                var snapshot: [String: Any] = ["expenses": shown, "subscriptions": Array(subscriptions.values), "budget": budget]
+                snapshot["saving"] = saving ?? NSNull()
+                answer["snapshot"] = snapshot
             }
             // Stejná cesta jako u skutečné odpovědi.
             return try ServerSession.decode(FinanceSyncResponse.self, JSONSerialization.data(withJSONObject: answer))
@@ -351,6 +355,114 @@ final class FinanceSyncTests {
         await sync.sync()
         #expect(server.expenses.count == 1 && server.subscriptions.isEmpty && server.budget == 0)
         #expect(store.expenses.count == count && store.monthlyBudget == TestData.monthlyBudget)
+    }
+
+    // MARK: - Automatické spoření
+
+    private func saving(step: Int = 50, free: Double = 1_000, spends: Bool = true, saved: Double = 100, target: Double = 5_000) -> [String: Any] {
+        ["step": step, "free": free, "spends": spends,
+         "pocket": ["id": "p1", "name": "Japonsko", "icon": "sun", "saved": saved, "target": target]]
+    }
+
+    @Test func expenseSetsMoneyAsideRightAwayAndOffline() async {
+        let server = Server()
+        server.saving = saving()
+        let (store, sync) = phone(server)
+        await sync.sync()
+        #expect(store.saving?.pocket.name == "Japonsko" && store.saving?.step == 50)
+        server.isOffline = true
+
+        let lunch = expense("Oběd", amount: 146.5)
+        store.addExpense(lunch)
+        let deposit = store.takeDeposit(for: lunch.id)
+        #expect(deposit?.amount == 3.5 && deposit?.from.saved == 100 && deposit?.to.saved == 103.5)
+        #expect(store.saving?.pocket.saved == 103.5 && store.saving?.free == 850)
+        // Podruhé už ne, ať se animace neopakuje po úpravě výdaje.
+        #expect(store.takeDeposit(for: lunch.id) == nil)
+    }
+
+    @Test func nothingIsSetAsideWhenSavingIsOff() async {
+        let server = Server()
+        let (store, sync) = phone(server)
+        await sync.sync()
+        let lunch = expense("Oběd", amount: 146)
+        store.addExpense(lunch)
+        #expect(store.saving == nil && store.takeDeposit(for: lunch.id) == nil)
+        await sync.sync()
+
+        // Zapnuto na webu a zase vypnuto.
+        server.saving = saving()
+        await sync.sync()
+        #expect(store.saving != nil)
+        server.saving = nil
+        await sync.sync()
+        #expect(store.saving == nil)
+        let coffee = expense("Káva", amount: 61)
+        store.addExpense(coffee)
+        #expect(store.takeDeposit(for: coffee.id) == nil)
+    }
+
+    @Test func depositFollowsSameRulesAsServer() {
+        func add(_ amount: Double, kind: ExpenseKind = .expense, excluded: Bool = false, to json: [String: Any]) throws -> (AutoSaving, PocketDeposit?) {
+            var saving = try JSONDecoder().decode(AutoSaving.self, from: JSONSerialization.data(withJSONObject: json))
+            let deposit = saving.add(Expense(title: "x", amount: amount, kind: kind, isExcludedFromAnalytics: excluded))
+            return (saving, deposit)
+        }
+        #expect(throws: Never.self) {
+            // Celá částka nemá co zaokrouhlit.
+            #expect(try add(150, to: saving()).1 == nil)
+            #expect(try add(0.1, to: saving(step: 10)).1?.amount == 9.9)
+            // Příjem se nezaokrouhluje, jen přidá volné peníze.
+            let income = try add(146, kind: .income, to: saving())
+            #expect(income.1 == nil && income.0.free == 1_146)
+            #expect(try add(146, excluded: true, to: saving()).1 == nil)
+            // Víc než do plné kapsičky se nevejde a plná nebere nic.
+            #expect(try add(146, to: saving(saved: 4_998)).1?.amount == 2)
+            #expect(try add(146, to: saving(saved: 5_000)).1 == nil)
+            // Na co nejsou volné peníze, to se neodloží. S bankou výdaj volné peníze hned nemění.
+            #expect(try add(146, to: saving(free: 149)).1 == nil)
+            #expect(try add(146, to: saving(free: 150)).1?.amount == 4)
+            #expect(try add(146, to: saving(free: 149, spends: false)).1?.amount == 4)
+        }
+    }
+
+    @Test func savingSurvivesRestartAndStaysWithItsAccount() async {
+        let server = Server()
+        server.saving = saving()
+        let suite = UserDefaults(suiteName: "\(suite).\(UUID())")!
+        let store = FinanceStore(defaults: suite)
+        store.open("jana")
+        await FinanceSync(store: store) { try server.reply($0) } account: { "jana" }.sync()
+        store.addExpense(expense("Oběd", amount: 146))
+
+        let restarted = FinanceStore(defaults: suite)
+        restarted.open("jana")
+        #expect(restarted.saving?.pocket.saved == 104)
+        restarted.open("petr")
+        #expect(restarted.saving == nil)
+        restarted.open(nil)
+        #expect(restarted.saving == nil)
+        restarted.open("jana")
+        #expect(restarted.saving?.pocket.saved == 104)
+    }
+
+    @Test func expenseAddedDuringSyncKeepsItsDeposit() async {
+        let server = Server()
+        server.saving = saving()
+        let (store, sync) = phone(server)
+        store.addExpense(expense("První", amount: 100))
+        server.beforeReply = { store.addExpense(self.expense("Druhý", amount: 146)) }
+        await sync.sync()
+        // Druhý výdaj odešel hned dalším požadavkem, platí stav ze serveru.
+        #expect(server.requests.count == 2 && store.saving?.pocket.saved == 100)
+
+        server.beforeReply = {
+            store.addExpense(self.expense("Třetí", amount: 146))
+            server.isOffline = true
+        }
+        store.addExpense(expense("Čtvrtý", amount: 100))
+        await sync.sync()
+        #expect(store.pendingCount == 1 && store.saving?.pocket.saved == 104)
     }
 
     @Test func dayDoesNotDependOnTime() {

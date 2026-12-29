@@ -207,7 +207,10 @@ struct ExpenseForm<Amount: View>: View {
         guard canSave, !isSaved, let expense = onSave() else { return }
         isSaved = true
         // Vlna si obrazovku nejdřív vyfotí, pod ní se pak může hned zavřít.
-        SaveWave.play(from: saveButtonFrame, expense: expense, message: savedMessage, scheme: colorScheme)
+        SaveWave.play(
+            from: saveButtonFrame, expense: expense, message: savedMessage,
+            deposit: financeStore.takeDeposit(for: expense.id), scheme: colorScheme
+        )
         focus = nil
         onClose()
     }

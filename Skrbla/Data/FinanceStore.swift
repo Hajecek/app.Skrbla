@@ -30,7 +30,8 @@ final class FinanceStore: ObservableObject {
     private static let subscriptionsKey = "Skrbla.subscriptions"
     private static let budgetKey = "Skrbla.monthlyBudget"
     private static let journalKey = "Skrbla.sync"
-    private static let keys = [expensesKey, subscriptionsKey, budgetKey, journalKey]
+    private static let savingKey = "Skrbla.saving"
+    private static let keys = [expensesKey, subscriptionsKey, budgetKey, journalKey, savingKey]
     private let dataVersionKey = "Skrbla.dataVersion"
     /// Zvýš při změně, která má jednorázově vymazat lokální data.
     private let currentDataVersion = 1
@@ -75,6 +76,18 @@ final class FinanceStore: ObservableObject {
         }
     }
 
+    /// Automatické spoření otevřeného účtu, `nil` = vypnuté. Nastavuje se na webu.
+    @Published private(set) var saving: AutoSaving? {
+        didSet {
+            guard !isLoading, saving != oldValue, let owner else { return }
+            // Prázdná hodnota klíč smaže.
+            defaults.set(saving.flatMap { try? JSONEncoder().encode($0) }, forKey: Self.key(Self.savingKey, owner))
+        }
+    }
+
+    /// Co se odložilo z posledního přidaného výdaje. Vyzvedne si to obrazovka, která výdaj přidala.
+    private var deposit: PocketDeposit?
+
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         if defaults.integer(forKey: dataVersionKey) < currentDataVersion {
@@ -90,6 +103,7 @@ final class FinanceStore: ObservableObject {
         guard owner != self.owner else { return }
         self.owner = owner
         show(owner.map(read) ?? Records())
+        openSaving()
         openJournal()
         // Starší verze měla jedna data pro všechny. Dostane je jen první účet, který se otevře.
         if owner != nil { takeOver(nil) }
@@ -120,6 +134,14 @@ final class FinanceStore: ObservableObject {
         expenses = records.expenses
         subscriptions = records.subscriptions
         monthlyBudget = records.monthlyBudget
+    }
+
+    private func openSaving() {
+        isLoading = true
+        defer { isLoading = false }
+        deposit = nil
+        saving = owner.flatMap { defaults.data(forKey: Self.key(Self.savingKey, $0)) }
+            .flatMap { try? JSONDecoder().decode(AutoSaving.self, from: $0) }
     }
 
     // MARK: - Synchronizace
@@ -299,6 +321,13 @@ final class FinanceStore: ObservableObject {
             monthlyBudget = snapshot.budget
         }
         journal.known = Set(snapshot.expenses.map(\.id)).union(snapshot.subscriptions.map(\.id))
+
+        // Výdaje přidané během synchronizace server ještě nezapočítal, jinak by jejich drobné z kapsičky na chvíli zmizely.
+        var newSaving = snapshot.saving
+        for expense in expenses where (journal.expenses[expense.id] ?? 0) > 0 && !journal.known.contains(expense.id) {
+            _ = newSaving?.add(expense)
+        }
+        if newSaving != saving { saving = newSaving }
     }
 
     private func keepsTestBudget(_ budget: Double) -> Bool {
@@ -367,6 +396,13 @@ final class FinanceStore: ObservableObject {
 
     func addExpense(_ expense: Expense) {
         expenses.insert(expense, at: 0)
+        deposit = saving?.add(expense)
+    }
+
+    /// Drobné odložené z právě přidaného výdaje. Vydá je jen jednou, ať se animace neopakuje při úpravě.
+    func takeDeposit(for id: UUID) -> PocketDeposit? {
+        defer { deposit = nil }
+        return deposit?.expenseID == id ? deposit : nil
     }
 
     func updateExpense(_ expense: Expense) {

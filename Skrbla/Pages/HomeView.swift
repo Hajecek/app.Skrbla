@@ -35,7 +35,7 @@ struct HomeView: View {
     @State private var dashboardScroll = DashboardScroll()
 
     private var pockets: [HomePocket] {
-        [
+        var pockets = [
             HomePocket(
                 name: "Hlavní",
                 amount: financeStore.remainingBudget,
@@ -57,6 +57,16 @@ struct HomeView: View {
                 systemImage: "repeat"
             )
         ]
+        // Kapsička, do které padají drobné z výdajů. S vypnutým spořením tu není.
+        if let pocket = financeStore.saving?.pocket {
+            pockets.append(HomePocket(
+                name: pocket.name,
+                amount: pocket.saved,
+                detail: "Našetřeno z \(money(pocket.target))",
+                systemImage: pocket.systemImage
+            ))
+        }
+        return pockets
     }
 
     var body: some View {
@@ -208,12 +218,16 @@ struct HomeView: View {
         .scrollPosition(id: $selectedPocket)
         .frame(height: 108)
         .sensoryFeedback(.selection, trigger: selectedPocket)
+        .onChange(of: pockets.count) { _, count in
+            if selectedPocket ?? 0 >= count { selectedPocket = 0 }
+        }
     }
 
     private func balancePage(_ pocket: HomePocket) -> some View {
         VStack(spacing: 2) {
             Text("\(pocket.name) · CZK")
                 .font(.subheadline)
+                .lineLimit(1)
             balanceText(pocket.amount)
                 .lineLimit(1)
                 .minimumScaleFactor(0.5)

@@ -64,6 +64,8 @@ struct FinanceSnapshot: Decodable {
     var expenses: [ServerExpense]
     var subscriptions: [ServerSubscription]
     var budget: Double
+    /// Chybí, když je automatické spoření vypnuté nebo není kam odkládat.
+    var saving: AutoSaving?
 }
 
 struct ServerExpense: Decodable {
