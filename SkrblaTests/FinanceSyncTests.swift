@@ -339,6 +339,28 @@ final class FinanceSyncTests {
         #expect(server.expenses.count == 1)
     }
 
+    @Test func expenseReturnedOnWebComesBack() async {
+        let server = Server()
+        let (store, sync) = phone(server)
+        let item = expense("Netflix")
+        store.addExpense(item)
+        await sync.sync()
+        let kept = server.expenses
+        store.deleteExpense(id: item.id)
+        await sync.sync()
+        #expect(store.expenses.isEmpty && server.expenses.isEmpty)
+        // Na webu ho člověk odškrtl jako zaplacený, server vrátil stejný výdaj.
+        server.expenses = kept
+        await sync.sync()
+        #expect(store.expenses.map(\.id) == [item.id] && store.pendingCount == 0)
+        await sync.sync()
+        #expect(store.expenses.count == 1 && server.expenses.count == 1)
+        // A smazat jde i podruhé.
+        store.deleteExpense(id: item.id)
+        await sync.sync()
+        #expect(store.expenses.isEmpty && server.expenses.isEmpty)
+    }
+
     @Test func manyChangesGoInBatches() async {
         let server = Server()
         let (store, sync) = phone(server)
