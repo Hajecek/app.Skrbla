@@ -172,6 +172,10 @@ struct TabMenuView: View {
                     try? await Task.sleep(for: .seconds(30))
                 }
             }
+            .task(id: scenePhase == .active && !launchCoverShown) {
+                guard scenePhase == .active, !launchCoverShown else { return }
+                await FinanceSync.shared.watch()
+            }
             .onChange(of: scenePhase) { _, phase in
                 if phase == .background { chatStore.reportAway() }
             }

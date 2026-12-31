@@ -36,6 +36,8 @@ final class FinanceSyncTests {
         var deposit: [String: Any]?
         /// Starší server o odložených drobných v odpovědi nic neřekne.
         var tellsDeposits = true
+        /// Otisk účtu, `nil` = starší server.
+        var stamp: String?
         /// Co se stane v telefonu, než dorazí odpověď.
         var beforeReply: (() -> Void)?
 
@@ -71,6 +73,7 @@ final class FinanceSyncTests {
             }
             if body["more"] as? Bool != true {
                 answer["version"] = "v\(requests.count)"
+                answer["stamp"] = stamp
                 // Kategorii příjmu skutečný server nevrací.
                 let shown = expenses.values.map { saved -> [String: Any] in
                     var saved = saved
@@ -474,6 +477,49 @@ final class FinanceSyncTests {
         let coffee = expense("Káva", amount: 61)
         store.addExpense(coffee)
         #expect(await sync.deposit(for: coffee.id)?.amount == 39)
+    }
+
+    /// Otevřená aplikace: změna na webu se ukáže sama a beze změny se celý stav nestahuje.
+    @Test func webChangeAppearsByItself() async throws {
+        let server = Server()
+        server.stamp = "a"
+        var peeks = 0
+        let store = FinanceStore(defaults: UserDefaults(suiteName: "\(suite).\(UUID())")!)
+        store.open("jana")
+        let sync = FinanceSync(store: store) { try server.reply($0) } account: { "jana" } peek: {
+            peeks += 1
+            if server.isOffline { throw ServerError.offline }
+            return server.stamp
+        }
+        // Před první synchronizací není s čím srovnávat.
+        #expect(await sync.catchUp() && peeks == 0)
+        await sync.sync()
+        #expect(await sync.catchUp() && peeks == 1 && server.requests.count == 1)
+
+        let id = UUID()
+        server.expenses[id.uuidString.lowercased()] = [
+            "id": id.uuidString.lowercased(), "title": "Z webu", "amount": 50, "note": "", "category": "Jídlo",
+            "kind": "expense", "at": "2026-12-20T11:30:00Z", "excluded": false
+        ]
+        server.stamp = "b"
+        let watching = Task { await sync.watch(every: .milliseconds(20)) }
+        for _ in 0..<100 where store.expenses.isEmpty { try await Task.sleep(for: .milliseconds(20)) }
+        #expect(store.expenses.first?.title == "Z webu")
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(server.requests.count == 2 && peeks > 2)
+        watching.cancel()
+        await watching.value
+
+        // Výpadek se pozná, prázdný otisk ani cizí účet nic nestahuje.
+        server.isOffline = true
+        #expect(await sync.catchUp() == false)
+        server.isOffline = false
+        server.stamp = ""
+        #expect(await sync.catchUp() && server.requests.count == 2)
+        server.stamp = "c"
+        store.open("petr")
+        let asked = peeks
+        #expect(await sync.catchUp() && peeks == asked && server.requests.count == 2)
     }
 
     @Test func slowServerDoesNotHoldTheConfirmation() async {

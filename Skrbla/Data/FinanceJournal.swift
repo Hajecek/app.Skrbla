@@ -58,8 +58,15 @@ struct FinanceSyncResponse: Decodable {
     /// Co se odložilo z poslaných výdajů. Chybí jen u starší verze serveru.
     var deposits: [ServerDeposit]?
     var version: String?
+    /// Otisk účtu, podle kterého se pozná další změna. Chybí u starší verze serveru.
+    var stamp: String?
     /// Chybí, když se od `version` nic nezměnilo.
     var snapshot: FinanceSnapshot?
+}
+
+/// Odpověď `GET sync`.
+struct FinanceStamp: Decodable {
+    var stamp: String
 }
 
 struct FinanceSnapshot: Decodable {
