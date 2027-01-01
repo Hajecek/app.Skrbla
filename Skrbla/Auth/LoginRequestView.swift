@@ -9,46 +9,64 @@ import SwiftUI
 
 struct LoginRequestView: View {
     let requests: LoginRequests
+    /// Rozvine se z lišty nad taby, ve které žádost čekala.
+    var opensFromBar = false
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var scheme
     @Environment(\.horizontalSizeClass) private var width
     @Environment(\.verticalSizeClass) private var height
     @Environment(\.dynamicTypeSize) private var type
     @State private var picked: Int?
     @State private var isUp = false
+    /// Obsah je vyšší než displej, tah prstem proto patří scrollování.
+    @State private var isScrollable = false
+    /// 0 = přes celý displej, 1 = v liště nad taby.
+    @State private var docking: CGFloat = 0
+    /// O kolik prst stáhl obrazovku dolů.
+    @State private var pull: CGFloat = 0
+    /// Prst obrazovku stahuje. Klávesa pod ním jede s ním, po puštění nesmí nikoho pustit dovnitř.
+    @State private var isPulling = false
+    /// Skončí i s tahem, který přeruší systém. `onEnded` se pak nezavolá.
+    @GestureState private var isDragging = false
+    @State private var stamps = 0
     @ScaledMetric(relativeTo: .largeTitle) private var headline = 34
     @ScaledMetric(relativeTo: .largeTitle) private var digits = 46
 
-    /// Žádost platí dvě minuty.
-    private static let lifetime = 120.0
+    init(requests: LoginRequests, opensFromBar: Bool = false) {
+        self.requests = requests
+        self.opensFromBar = opensFromBar
+        _docking = State(initialValue: opensFromBar ? 1 : 0)
+        _isUp = State(initialValue: opensFromBar)
+    }
 
     var body: some View {
         GeometryReader { area in
-            let size = min(330, area.size.height * 0.42) * (type.isAccessibilitySize ? 0.6 : 1)
-            ScrollView {
-                VStack(spacing: 0) {
-                    Spacer(minLength: 12)
-                    doorman(size)
-                        // S otevřenou pusou vykoukne o kus výš.
-                        .padding(.bottom, -size * (requests.stage == .approved || requests.stage == .denied ? 0.22 : 0.3))
-                        .offset(y: isUp || reduceMotion ? 0 : size * 0.7)
-                        .accessibilityHidden(true)
-                    panel
-                    if isCard { Spacer(minLength: 12) }
-                }
-                .frame(maxWidth: isCard ? 480 : .infinity)
-                .frame(maxWidth: .infinity, minHeight: area.size.height)
-            }
-            .scrollBounceBehavior(.basedOnSize)
-            .scrollIndicators(.hidden)
-            // Limetka sahá až pod spodní okraj.
-            .scrollClipDisabled()
-            .scrollEdgeEffectHidden(true, for: .all)
+            let insets = area.safeAreaInsets
+            let screen = CGSize(
+                width: area.size.width + insets.leading + insets.trailing,
+                height: area.size.height + insets.top + insets.bottom
+            )
+            page(area.size)
+                .safeAreaPadding(insets)
+                .frame(width: screen.width, height: screen.height)
+                .skrblaBackground()
+                .modifier(BarDocking(
+                    progress: docking, pull: pull, screen: screen,
+                    bar: LoginRequestWindow.shared.barFrame(in: screen), onlyFades: reduceMotion
+                ))
+                .ignoresSafeArea()
         }
-        .skrblaBackground()
-        .animation(reduceMotion ? nil : .spring(response: 0.4, dampingFraction: 0.86), value: requests.stage)
+        .animation(reduceMotion ? .easeInOut(duration: 0.25) : .spring(response: 0.42, dampingFraction: 0.82), value: requests.stage)
         .onAppear {
-            withAnimation(.spring(response: 0.5, dampingFraction: 0.62).delay(0.15)) { isUp = true }
+            if opensFromBar { withAnimation(.barDocking) { docking = 0 } }
+            withAnimation(.spring(response: 0.55, dampingFraction: 0.66).delay(0.15)) { isUp = true }
+        }
+        .onChange(of: requests.isMinimized) { _, isMinimized in
+            withAnimation(.barDocking) {
+                docking = isMinimized ? 1 : 0
+                if !isMinimized { pull = 0 }
+            }
         }
         .sensoryFeedback(trigger: requests.stage) { _, stage in
             switch stage {
@@ -57,14 +75,11 @@ struct LoginRequestView: View {
             default: nil
             }
         }
-        .task(id: requests.request?.id) {
-            guard requests.request != nil else { return }
-            try? await Task.sleep(for: .seconds(max(0, requests.expiresAt.timeIntervalSinceNow)))
-            if !Task.isCancelled { requests.expire() }
-        }
+        .sensoryFeedback(.impact(weight: .medium), trigger: stamps)
+        .sensoryFeedback(.impact(weight: .light), trigger: requests.isMinimized)
         .task(id: requests.stage) {
             guard requests.stage == .approved else { return }
-            try? await Task.sleep(for: .seconds(1.8))
+            try? await Task.sleep(for: .seconds(2))
             if !Task.isCancelled { await requests.close() }
         }
     }
@@ -72,6 +87,88 @@ struct LoginRequestView: View {
     private var isAsking: Bool { requests.stage == .asking || requests.stage == .sending }
     /// Na velkém displeji je panel karta uprostřed, na telefonu vyrůstá ze spodního okraje.
     private var isCard: Bool { width == .regular && height == .regular }
+    private var canMinimize: Bool { requests.stage == .asking && LoginRequestWindow.shared.hasBar }
+
+    // MARK: Obrazovka
+
+    private func page(_ area: CGSize) -> some View {
+        ScrollView {
+            VStack(spacing: 0) {
+                Spacer(minLength: 24)
+                VStack(spacing: 0) {
+                    LoginDoor(stage: requests.stage, expiresAt: requests.expiresAt, size: door(in: area), isUp: isUp)
+                        .padding(.bottom, -LoginDoor.tuck)
+                        .scaleEffect(isUp || reduceMotion ? 1 : 0.86, anchor: .bottom)
+                    panel.disabled(isPulling)
+                }
+                .offset(y: isUp || reduceMotion ? 0 : 90)
+                if isCard { Spacer(minLength: 12) }
+            }
+            .frame(maxWidth: isCard ? 480 : .infinity)
+            .frame(maxWidth: .infinity, minHeight: area.height)
+            .onGeometryChange(for: Bool.self) { $0.size.height > area.height + 1 } action: { isScrollable = $0 }
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .scrollIndicators(.hidden)
+        // Barva panelu sahá až pod spodní okraj.
+        .scrollClipDisabled()
+        .scrollEdgeEffectHidden(true, for: .all)
+        .overlay(alignment: .topLeading) { minimizeButton }
+        .allowsHitTesting(docking == 0)
+        .simultaneousGesture(pulling, isEnabled: !isScrollable && !isCard)
+        .onChange(of: isDragging) { _, isDragging in
+            guard !isDragging else { return }
+            isPulling = false
+            guard pull > 0, !requests.isMinimized else { return }
+            withAnimation(.spring(response: 0.4, dampingFraction: 0.8)) { pull = 0 }
+        }
+        .accessibilityAction(.escape) { if canMinimize { requests.minimize() } }
+    }
+
+    private func door(in area: CGSize) -> CGSize {
+        let height = min(340, area.height * 0.42) * (type.isAccessibilitySize ? 0.62 : 1)
+        return CGSize(width: min(area.width - 56, height * 1.03), height: height)
+    }
+
+    @ViewBuilder
+    private var minimizeButton: some View {
+        if canMinimize {
+            Button { requests.minimize() } label: {
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 17, weight: .bold))
+                    .frame(width: 44, height: 44)
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .glassEffect(.regular.interactive(), in: Circle())
+            .padding(.leading, 20)
+            .accessibilityLabel("Shrnout do lišty")
+            .transition(.opacity)
+        }
+    }
+
+    /// Nezodpovězená žádost se stáhne do lišty, vyřízená se zavře.
+    private var pulling: some Gesture {
+        DragGesture(minimumDistance: 14, coordinateSpace: .global)
+            .updating($isDragging) { _, isDragging, _ in isDragging = true }
+            .onChanged { drag in
+                guard docking == 0, canMinimize || isDone else { return }
+                guard isPulling || drag.translation.height > abs(drag.translation.width) else { return }
+                isPulling = true
+                pull = max(0, drag.translation.height)
+            }
+            // Krátký tah vrátí zpátky `isDragging`.
+            .onEnded { drag in
+                guard isPulling, pull > 130 || drag.predictedEndTranslation.height > 380 else { return }
+                if canMinimize {
+                    requests.minimize()
+                } else if isDone {
+                    Task { await requests.close() }
+                }
+            }
+    }
+
+    private var isDone: Bool { [.wrong, .denied, .late].contains(requests.stage) }
 
     // MARK: Texty
 
@@ -90,43 +187,51 @@ struct LoginRequestView: View {
         case .asking, .sending: "\(requests.request?.device ?? "") chce dovnitř. Klepni na číslo, které tam svítí."
         case .approved: requests.request?.target == "app" ? "Vrať se k novému telefonu, máš otevřeno." : "Vrať se na web, máš otevřeno."
         case .wrong: "Pro jistotu jsem nikoho nepustil. Zazvoň znovu."
-        case .denied: requests.request?.afterPassword == true ? "Heslo sice znal, ale přes tebe se nedostal." : "Dveře drží. A já taky."
+        case .denied: requests.request?.afterPassword == true ? "Heslo sice znal, ale přes tebe se nedostal. Radši si ho změň." : "Dveře drží. A já taky."
         case .late: "Číslo už neplatí. Zazvoň znovu."
-        }
-    }
-
-    // MARK: Vrátný
-
-    /// Kouká přes hranu panelu. Koho nepustil, toho přistihl.
-    @ViewBuilder
-    private func doorman(_ size: CGFloat) -> some View {
-        switch requests.stage {
-        case .asking, .sending, .late: AgentMascot(size: size, hasBadge: false)
-        case .approved: AgentMascot(size: size, feeling: .happy, hasBadge: false)
-        case .wrong: AgentMascot(size: size, feeling: .puzzled, hasBadge: false)
-        case .denied: ThiefMascot(size: size, hue: .degrees(120), look: CGSize(width: 0, height: 16), isCaught: true)
         }
     }
 
     // MARK: Panel
 
+    private var panelColor: Color {
+        switch requests.stage {
+        case .asking, .sending, .approved: SkrblaTheme.lime
+        case .wrong: SkrblaTheme.mustard
+        case .denied: SkrblaTheme.coral
+        case .late: Color(hex: 0xB9C8B4)
+        }
+    }
+
     private var panel: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text(title)
-                .font(.system(size: min(headline, 48), weight: .black).width(.expanded))
-                .fixedSize(horizontal: false, vertical: true)
-                .accessibilityAddTraits(.isHeader)
-            Text(message)
-                .font(.body.weight(.medium))
-                .opacity(0.74)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.top, 8)
+            VStack(alignment: .leading, spacing: 8) {
+                Text(title)
+                    .font(.system(size: min(headline, 48), weight: .black).width(.expanded))
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityAddTraits(.isHeader)
+                Text(message)
+                    .font(.body.weight(.medium))
+                    .opacity(0.8)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .id(title)
+            .transition(reduceMotion ? AnyTransition.opacity : AnyTransition(.blurReplace))
             Group {
-                if isAsking { keys } else { result }
+                if requests.stage == .denied || requests.stage == .late {
+                    LoginLogCard(
+                        device: requests.request?.device ?? "",
+                        verdict: requests.stage == .denied ? "Nepuštěno" : "Bez odpovědi",
+                        color: panelColor, onStamp: { stamps += 1 }
+                    )
+                    .transition(.opacity)
+                } else {
+                    keys
+                }
             }
             .padding(.top, 24)
             if isAsking { notes }
-            if requests.stage != .approved { action.padding(.top, 24) }
+            if requests.stage != .approved { action.padding(.top, isAsking ? thiefRoom : 24) }
         }
         .foregroundStyle(SkrblaTheme.ink)
         .frame(maxWidth: 480)
@@ -136,66 +241,87 @@ struct LoginRequestView: View {
         .frame(maxWidth: .infinity)
         .background {
             if isCard {
-                RoundedRectangle(cornerRadius: 40, style: .continuous).fill(SkrblaTheme.lime)
+                RoundedRectangle(cornerRadius: 40, style: .continuous).fill(panelColor)
             } else {
                 UnevenRoundedRectangle(topLeadingRadius: 40, topTrailingRadius: 40, style: .continuous)
-                    .fill(SkrblaTheme.lime)
+                    .fill(panelColor)
                     .padding(.bottom, -600)
             }
         }
     }
 
-    /// Stejná tmavá dlaždice, na jaké svítí číslo na webu.
-    private func tile(_ content: some View, height: CGFloat = 120) -> some View {
-        content
-            .font(.system(size: min(digits, 64), weight: .black))
-            .monospacedDigit()
-            .minimumScaleFactor(0.5)
-            .lineLimit(1)
-            .frame(maxWidth: .infinity, minHeight: height)
-            .foregroundStyle(SkrblaTheme.lime)
-            .background(SkrblaTheme.ink, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+    // MARK: Klávesy
+
+    /// Po výběru zůstane jen zmáčknutá klávesa a roztáhne se přes celou řadu.
+    private var numbers: [Int] {
+        let all = requests.request?.choices ?? []
+        guard requests.stage != .asking, let picked else { return all }
+        return all.filter { $0 == picked }
     }
 
     private var keys: some View {
         HStack(spacing: 10) {
-            ForEach(requests.request?.choices ?? [], id: \.self) { number in
+            ForEach(numbers, id: \.self) { number in
+                let order = Double(requests.request?.choices.firstIndex(of: number) ?? 0)
                 Button {
+                    guard !isPulling else { return }
                     picked = number
                     Task { await requests.choose(number) }
                 } label: {
-                    tile(Text(String(number)))
-                        .opacity(requests.stage == .sending && picked != number ? 0.3 : 1)
+                    face(number)
                 }
-                .buttonStyle(SkrblaPressStyle())
+                .buttonStyle(LoginKeyStyle(isHeld: requests.stage == .sending && picked == number))
+                .modifier(Jolt(trigger: requests.stage == .wrong))
+                .scaleEffect(isUp || reduceMotion ? 1 : 0.4)
+                .offset(y: isUp || reduceMotion ? 0 : 60)
+                .animation(reduceMotion ? nil : .spring(duration: 0.55, bounce: 0.42).delay(0.28 + order * 0.07), value: isUp)
+                .transition(reduceMotion ? .opacity : .scale(scale: 0.5).combined(with: .opacity))
             }
         }
-        .disabled(requests.stage == .sending)
+        .disabled(requests.stage != .asking)
     }
 
-    private var result: some View {
-        Group {
+    @ViewBuilder
+    private func face(_ number: Int) -> some View {
+        ZStack {
             switch requests.stage {
+            case .approved:
+                LoginLock().transition(.blurReplace)
             case .wrong:
                 // Čára v barvě číslic by s nimi splynula.
-                tile(Text(picked.map(String.init) ?? "")
+                Text(String(number))
                     .foregroundStyle(SkrblaTheme.lime.opacity(0.45))
-                    .strikethrough(color: SkrblaTheme.lime))
-            case .denied: tile(Image(systemName: "lock.fill"))
-            case .late: tile(Image(systemName: "bell.slash.fill"))
-            default: tile(Image(systemName: "lock.open.fill"), height: 202)
+                    .strikethrough(color: SkrblaTheme.lime)
+            default:
+                HStack(spacing: 18) {
+                    Text(String(number))
+                    if requests.stage == .sending, picked == number {
+                        ProgressView().tint(SkrblaTheme.lime).controlSize(.large).transition(.opacity)
+                    }
+                }
             }
         }
-        .accessibilityHidden(true)
+        .font(.system(size: min(digits, 64), weight: .black))
+        .monospacedDigit()
+        .minimumScaleFactor(0.5)
+        .lineLimit(1)
+        .foregroundStyle(SkrblaTheme.lime)
+        .frame(maxWidth: .infinity, minHeight: requests.stage == .approved ? 236 : 112)
+    }
+
+    private var isNewBrowser: Bool { requests.request?.known == false && requests.request?.target == "web" }
+
+    /// Zlodějíček kouká nad tlačítko. Vedle krátké poznámky se vejde, přes klávesy nebo delší text by lezl.
+    private var thiefRoom: CGFloat {
+        isNewBrowser && requests.failure == nil && !type.isAccessibilitySize ? 34 : 60
     }
 
     @ViewBuilder
     private var notes: some View {
-        timeLeft.padding(.top, 14)
-        if requests.request?.known == false, requests.request?.target == "web" {
+        if isNewBrowser {
             Label("Tenhle prohlížeč vidím poprvé.", systemImage: "eye.fill")
                 .font(.subheadline.weight(.semibold))
-                .padding(.top, 16)
+                .padding(.top, 18)
         }
         if let failure = requests.failure {
             Label(failure, systemImage: "exclamationmark.circle.fill")
@@ -207,86 +333,33 @@ struct LoginRequestView: View {
         }
     }
 
-    /// Kolik ze dvou minut zbývá.
-    private var timeLeft: some View {
-        ProgressView(
-            timerInterval: requests.expiresAt.addingTimeInterval(-Self.lifetime)...requests.expiresAt,
-            countsDown: true,
-            label: { EmptyView() },
-            currentValueLabel: { EmptyView() }
-        )
-        .tint(SkrblaTheme.ink)
-        .padding(.horizontal, 8)
-        .accessibilityHidden(true)
-    }
+    // MARK: Tlačítka
 
     @ViewBuilder
     private var action: some View {
-        switch requests.stage {
-        case .asking, .sending:
-            button("To nejsem já", color: Color(hex: 0xA3262A), background: .white) {
+        if isAsking {
+            Button {
+                guard !isPulling else { return }
                 picked = nil
                 Task { await requests.deny() }
+            } label: {
+                Text("To nejsem já").font(.headline)
             }
+            .buttonStyle(StrangerButtonStyle(isBusy: requests.stage == .sending && picked == nil, isUp: isUp))
             .disabled(requests.stage == .sending)
-        default:
-            button("Zavřít", color: .white, background: SkrblaTheme.ink) {
+        } else {
+            Button {
+                guard !isPulling else { return }
                 Task { await requests.close() }
+            } label: {
+                Text("Zavřít")
+                    .font(.headline)
+                    .foregroundStyle(.white)
+                    .frame(maxWidth: .infinity, minHeight: 58)
+                    .background(SkrblaTheme.ink, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
             }
+            .buttonStyle(SkrblaPressStyle())
         }
-    }
-
-    private func button(_ title: String, color: Color, background: Color, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(title)
-                .font(.headline)
-                .foregroundStyle(color)
-                .frame(maxWidth: .infinity, minHeight: 58)
-                .background(background, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-        }
-        .buttonStyle(SkrblaPressStyle())
-    }
-}
-
-// MARK: - Okno
-
-/// Žádost má vlastní okno, aby ležela i nad otevřenými panely. Kryt obsahu (`PrivacyCover`) je ještě nad ní.
-@MainActor
-final class LoginRequestWindow {
-    static let shared = LoginRequestWindow()
-
-    private var window: UIWindow?
-
-    /// Zámek ji schová hned, jinak se rozplyne.
-    func setVisible(_ isVisible: Bool, animated: Bool) {
-        guard isVisible else {
-            guard let closing = window else { return }
-            window = nil
-            guard animated else {
-                closing.isHidden = true
-                return
-            }
-            closing.isUserInteractionEnabled = false
-            UIView.animate(withDuration: 0.25) { closing.alpha = 0 } completion: { _ in closing.isHidden = true }
-            return
-        }
-        guard window == nil,
-              let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first
-        else { return }
-
-        // Klávesnice by ležela přes tlačítka.
-        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
-        let opened = UIWindow(windowScene: scene)
-        opened.overrideUserInterfaceStyle = scene.keyWindow?.traitCollection.userInterfaceStyle ?? .unspecified
-        opened.windowLevel = .alert
-        let host = UIHostingController(rootView: LoginRequestView(requests: .shared))
-        host.view.accessibilityViewIsModal = true
-        opened.rootViewController = host
-        opened.alpha = 0
-        opened.isHidden = false
-        UIView.animate(withDuration: 0.25) { opened.alpha = 1 }
-        UIAccessibility.post(notification: .screenChanged, argument: nil)
-        window = opened
     }
 }
 

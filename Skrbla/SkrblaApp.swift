@@ -61,7 +61,8 @@ struct SkrblaApp: App {
 
     /// Někdo se přihlašuje a čeká, až ho tenhle telefon pustí.
     private var showsLoginRequest: Bool {
-        authState.isLoggedIn && authState.hasSeenIntro && !showsWelcome && !isCovered && loginRequests.request != nil
+        authState.isLoggedIn && authState.hasSeenIntro && !showsWelcome && !isCovered
+            && loginRequests.request != nil && !loginRequests.isMinimized
     }
 
     private var preferredColorScheme: ColorScheme? {
@@ -180,6 +181,12 @@ struct SkrblaApp: App {
             }
             .onChange(of: showsLoginRequest) { _, isShown in
                 LoginRequestWindow.shared.setVisible(isShown, animated: !isCovered)
+            }
+            // Čas běží, i když žádost čeká shrnutá v liště nad taby.
+            .task(id: loginRequests.expiresAt) {
+                guard loginRequests.request != nil else { return }
+                try? await Task.sleep(for: .seconds(max(0, loginRequests.expiresAt.timeIntervalSinceNow)))
+                if !Task.isCancelled { loginRequests.expire() }
             }
             .onChange(of: scenePhase) { _, newPhase in
                 switch newPhase {

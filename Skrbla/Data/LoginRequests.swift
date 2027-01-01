@@ -61,6 +61,9 @@ extension LoginRequestDesk {
 final class LoginRequests {
     static let shared = LoginRequests(desk: .live)
 
+    /// Žádost platí dvě minuty.
+    nonisolated static let lifetime: TimeInterval = 120
+
     enum Stage: Equatable {
         case asking, sending, approved
         /// Vybrané číslo na webu nesvítí, server žádost zamítl.
@@ -75,6 +78,10 @@ final class LoginRequests {
     private(set) var expiresAt = Date.distantPast
     /// Odpověď se nepodařilo odeslat, jde to zkusit znovu.
     private(set) var failure: String?
+    /// Žádost čeká shrnutá v liště nad taby.
+    private(set) var isMinimized = false
+    /// Taby zrovna něco zakrývá, shrnutá žádost by nebyla vidět.
+    @ObservationIgnored var isBarCovered = false
 
     @ObservationIgnored private let desk: LoginRequestDesk
     /// Mění se odhlášením, pozdní odpovědi serveru se pak zahodí.
@@ -89,7 +96,10 @@ final class LoginRequests {
         guard stage == .asking else { return true }
         let started = epoch
         guard let answer = try? await Loaded(request: desk.load()), started == epoch, stage == .asking else { return request != nil }
-        if answer.request?.id != request?.id { failure = nil }
+        if answer.request?.id != request?.id {
+            failure = nil
+            isMinimized = false
+        }
         request = answer.request
         expiresAt = .now + TimeInterval(answer.request?.expiresIn ?? 0)
         return request != nil
@@ -98,9 +108,9 @@ final class LoginRequests {
     /// Ať jde poznat „nikdo nečeká“ od výpadku sítě.
     private struct Loaded { var request: LoginRequest? }
 
-    /// Číslo z webu. Pustit dovnitř smí jen majitel telefonu.
+    /// Číslo z webu. Pustit dovnitř smí jen majitel telefonu a jen z obrazovky, kterou vidí.
     func choose(_ number: Int) async {
-        guard stage == .asking, let request, request.choices.contains(number) else { return }
+        guard stage == .asking, !isMinimized, let request, request.choices.contains(number) else { return }
         stage = .sending
         let started = epoch
         guard await desk.isOwner() else {
@@ -112,7 +122,7 @@ final class LoginRequests {
 
     /// „To nejsem já“. Na zamítnutí se nikdo ověřovat nemusí.
     func deny() async {
-        guard stage == .asking, let request else { return }
+        guard stage == .asking, !isMinimized, let request else { return }
         stage = .sending
         await send(request, number: nil, started: epoch)
     }
@@ -145,6 +155,14 @@ final class LoginRequests {
         desk.clearNotifications()
     }
 
+    /// Shrnout jde jen žádost, na kterou ještě nikdo neodpověděl.
+    func minimize() {
+        guard stage == .asking, request != nil else { return }
+        isMinimized = true
+    }
+
+    func restore() { isMinimized = false }
+
     /// Zavře vyřízenou žádost. Mohla mezitím přijít další.
     func close() async {
         guard stage != .sending else { return }
@@ -161,6 +179,7 @@ final class LoginRequests {
         request = nil
         stage = .asking
         failure = nil
+        isMinimized = false
     }
 
     nonisolated static func isLogin(_ userInfo: [AnyHashable: Any]) -> Bool { userInfo["type"] as? String == "login" }

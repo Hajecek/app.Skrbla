@@ -146,6 +146,107 @@ final class LoginRequestsTests {
         #expect(answers.isEmpty)
     }
 
+    // MARK: Shrnutí do lišty
+
+    /// Obnovení po návratu do aplikace shrnutou žádost nevytáhne zpátky přes obrazovku.
+    @Test func minimizedRequestStaysInTheBar() async {
+        waiting = Self.request()
+        await requests.refresh()
+        requests.minimize()
+        #expect(requests.isMinimized)
+        await requests.refresh()
+        #expect(requests.isMinimized)
+        requests.restore()
+        #expect(!requests.isMinimized)
+        #expect(requests.request != nil)
+    }
+
+    /// Další přihlášení musí být vidět hned, i když předchozí čekalo v liště.
+    @Test func nextRequestOpensOverTheBar() async {
+        waiting = Self.request("1")
+        await requests.refresh()
+        requests.minimize()
+        waiting = Self.request("2")
+        await requests.refresh()
+        #expect(requests.request?.id == "2")
+        #expect(!requests.isMinimized)
+    }
+
+    @Test func onlyAnUnansweredRequestCanBeMinimized() async {
+        requests.minimize()
+        #expect(!requests.isMinimized)
+        waiting = Self.request()
+        await requests.refresh()
+        whileAnswering = { [unowned self] in
+            requests.minimize()
+            #expect(!requests.isMinimized)
+        }
+        await requests.deny()
+        requests.minimize()
+        #expect(!requests.isMinimized)
+    }
+
+    /// Klávesa pod prstem, který žádost stáhl do lišty, za člověka neodpoví.
+    @Test func minimizedRequestIsNotAnswered() async {
+        waiting = Self.request()
+        await requests.refresh()
+        requests.minimize()
+        await requests.choose(48)
+        await requests.deny()
+        #expect(answers.isEmpty)
+        #expect(requests.stage == .asking)
+
+        requests.restore()
+        await requests.choose(48)
+        #expect(answers == [48])
+    }
+
+    /// Lišta řekne, že čas vypršel, a teprve pak zmizí.
+    @Test func requestExpiresInTheBar() async {
+        waiting = Self.request()
+        await requests.refresh()
+        requests.minimize()
+        requests.expire()
+        #expect(requests.stage == .late)
+        #expect(requests.isMinimized)
+        waiting = nil
+        await requests.close()
+        #expect(!requests.isMinimized)
+        #expect(requests.request == nil)
+    }
+
+    @Test func requestCanceledOnTheWebLeavesTheBar() async {
+        waiting = Self.request()
+        await requests.refresh()
+        requests.minimize()
+        waiting = nil
+        await requests.refresh()
+        #expect(!requests.isMinimized)
+    }
+
+    // MARK: Odpočet
+
+    @Test func clockCountsWholeSeconds() {
+        let now = Date.now
+        #expect(LoginClock.secondsLeft(until: now.addingTimeInterval(120), at: now) == 120)
+        // Hodiny tikají o chlup vedle celé vteřiny, číslo kvůli tomu nesmí přeskočit.
+        #expect(LoginClock.secondsLeft(until: now.addingTimeInterval(107.001), at: now) == 107)
+        #expect(LoginClock.secondsLeft(until: now.addingTimeInterval(106.6), at: now) == 107)
+        #expect(LoginClock.secondsLeft(until: now.addingTimeInterval(-3), at: now) == 0)
+        #expect(LoginClock.text(120) == "2:00")
+        #expect(LoginClock.text(67) == "1:07")
+        #expect(LoginClock.text(9) == "0:09")
+    }
+
+    /// Žárovky zhasínají zdola nahoru k ceduli s časem.
+    @Test func lightsGoOutTowardsTheSign() {
+        #expect((0..<10).allSatisfy { DoorLights.level($0, of: 10, share: 1) == 1 })
+        #expect((0..<10).allSatisfy { DoorLights.level($0, of: 10, share: 0) == 0 })
+        #expect(DoorLights.level(0, of: 10, share: 0.45) == 0)
+        #expect(abs(DoorLights.level(5, of: 10, share: 0.45) - 0.5) < 0.001)
+        #expect(DoorLights.level(9, of: 10, share: 0.45) == 1)
+    }
+
     @Test func onlyLoginNotificationsOpenTheRequest() {
         #expect(LoginRequests.isLogin(["type": "login", "request_id": "1"]))
         #expect(!LoginRequests.isLogin(["type": "chat"]))

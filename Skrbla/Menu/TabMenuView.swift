@@ -101,6 +101,7 @@ struct TabMenuView: View {
     @State private var undoID = UUID()
     @State private var isTabBarCollapsed = false
     @State private var chatStore = ChatStore.shared
+    @State private var loginRequests = LoginRequests.shared
     @State private var messagesStackID = 0
     @State private var messagesPath: [ChatPerson] = []
     @State private var isShowingSubscriptions = false
@@ -199,6 +200,11 @@ struct TabMenuView: View {
                 .frame(maxHeight: .infinity, alignment: .bottom)
                 .zIndex(0.8)
 
+            LoginRequestFallbackBar()
+                .animation(.barDocking, value: loginRequests.isMinimized)
+                .frame(maxHeight: .infinity, alignment: .bottom)
+                .zIndex(0.4)
+
             if overlay == .assistant, !reduceMotion {
                 AssistantHaze(height: screen.size.height)
                     .ignoresSafeArea()
@@ -283,6 +289,7 @@ struct TabMenuView: View {
             NavigationStack { SettingsView(isForBudget: true) }.hiddenWhenLocked()
         }
         .onChange(of: selectedTab) { isTabBarCollapsed = false }
+        .onChange(of: isTabBarCovered, initial: true) { _, isCovered in loginRequests.isBarCovered = isCovered }
         .animation(.homeOverlay, value: overlay)
         .background {
             Color.clear
@@ -299,6 +306,12 @@ struct TabMenuView: View {
         .sensoryFeedback(.impact(weight: .light), trigger: addSession)
         // Vstup do SAI je cítit v ruce, ať se otevře stažením nebo z nabídky.
         .sensoryFeedback(.impact(weight: .heavy, intensity: 0.9), trigger: overlay) { _, new in new == .assistant }
+    }
+
+    /// Přes taby něco leží, takže by nebyla vidět ani lišta nad nimi.
+    private var isTabBarCovered: Bool {
+        overlay != nil || addingKind != nil || splitting != nil || chatStore.visiblePersonID != nil
+            || openedExpense != nil || isShowingSubscriptions || isShowingBudget
     }
 
     // MARK: - Split
@@ -322,7 +335,7 @@ struct TabMenuView: View {
             ExpenseUndoToast(undo: undo, onUndo: performUndo)
                 .padding(.horizontal, 20)
                 // Těsně nad spodní lištou, i když je zrovna v plné velikosti.
-                .padding(.bottom, 58)
+                .padding(.bottom, loginRequests.isMinimized ? 58 + LoginRequestFallbackBar.height + 8 : 58)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
                 .id(undoID)
                 .task {
@@ -456,6 +469,7 @@ struct TabMenuView: View {
                 NavigationStack { ProfileView() }
             } label: { Label(AppTab.profile.title, systemImage: AppTab.profile.systemImage) }
         }
+        .modifier(LoginRequestAccessory())
         .tint(colorScheme == .dark ? .white : SkrblaTheme.ink)
         // Zmenšená systémová lišta by plus schovala.
         .tabBarMinimizeBehavior(.never)

@@ -289,7 +289,11 @@ class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDele
             Task { @MainActor in ChatStore.shared.pendingPerson = person }
         }
         if LoginRequests.isLogin(userInfo) {
-            Task { await LoginRequests.shared.refresh() }
+            Task {
+                await LoginRequests.shared.refresh()
+                // Kdo klepne na oznámení, chce odpovědět, i když žádost předtím shrnul.
+                LoginRequests.shared.restore()
+            }
         }
         completionHandler()
     }

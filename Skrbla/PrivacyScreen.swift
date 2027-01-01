@@ -133,13 +133,20 @@ struct AgentMascot: View {
     var feeling: Feeling?
     /// Kdo kouká přes hranu, tomu by z odznaku zbyl jen růžek.
     var hasBadge = true
+    /// 0 = brýle na očích, 1 = stažené na nos, aby si člověka prohlédl.
+    var glassesDrop: CGFloat = 0
 
     private static let ink = Color(hex: 0x1E1931)
 
     var body: some View {
         PlushMascot(size: size) {
             earpiece
+            // Pod brýlemi na očích nejsou vidět, kreslí se pořád, aby při stažení neproblikly.
+            eyes
+            brows.offset(y: -34 * glassesDrop)
             glasses
+                .rotationEffect(.degrees(4 * glassesDrop))
+                .offset(y: 104 * glassesDrop)
             if let feeling {
                 MascotMouth(feeling: feeling)
             } else {
@@ -152,16 +159,29 @@ struct AgentMascot: View {
         }
     }
 
+    private var eyes: some View {
+        ForEach([-1.0, 1.0], id: \.self) { side in
+            Ellipse()
+                .fill(Self.ink)
+                .frame(width: 88, height: 116)
+                .overlay { Circle().fill(.white.opacity(0.9)).frame(width: 28, height: 28).offset(x: -14, y: 22) }
+                .offset(x: 112 * side, y: 12)
+        }
+    }
+
+    /// Obočí nad brýlemi se přísně mračí.
+    private var brows: some View {
+        ForEach([-1.0, 1.0], id: \.self) { side in
+            Capsule()
+                .fill(Self.ink)
+                .frame(width: 130, height: 28)
+                .rotationEffect(.degrees(-12 * side))
+                .offset(x: 128 * side, y: -112)
+        }
+    }
+
     private var glasses: some View {
         ZStack {
-            // Obočí nad brýlemi se přísně mračí.
-            ForEach([-1.0, 1.0], id: \.self) { side in
-                Capsule()
-                    .fill(Self.ink)
-                    .frame(width: 130, height: 28)
-                    .rotationEffect(.degrees(-12 * side))
-                    .offset(x: 128 * side, y: -112)
-            }
             Capsule()
                 .fill(Self.ink)
                 .frame(width: 560, height: 30)
