@@ -26,10 +26,18 @@ struct ChatComposer: View {
     @State private var isHintShown = false
     @State private var hintCount = 0
     @State private var isMicDenied = false
+    /// Před první přílohou: k čemu se po souhlasu vrátit.
+    @State private var asking: Asking?
+    @State private var agreed: Asking?
 
     @FocusState private var isFocused: Bool
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.openURL) private var openURL
+
+    private enum Asking: String, Identifiable {
+        case picker, voice, draft
+        var id: String { rawValue }
+    }
 
     private var isEmpty: Bool { text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     private var showsMic: Bool { recorder.recording || (model.canSendMedia && isEmpty && draft == nil && preparing == nil) }
@@ -75,6 +83,17 @@ struct ChatComposer: View {
         .onChange(of: model.replyingTo) { _, reply in
             if reply != nil { isFocused = true }
         }
+        .onChange(of: model.rewrite) { _, rewrite in
+            guard let rewrite else { return }
+            model.rewrite = nil
+            // Co mezitím vzniklo v poli, to zůstane za vráceným textem.
+            text = isEmpty ? rewrite.text : rewrite.text + "\n" + text
+            if let outgoing = rewrite.outgoing {
+                draft?.deleteFile()
+                draft = outgoing
+            }
+            isFocused = true
+        }
         .onChange(of: recorder.reachedLimit) { finishVoice() }
         .onChange(of: scenePhase) { _, phase in
             if phase == .background { cancelVoice() }
@@ -87,6 +106,17 @@ struct ChatComposer: View {
         .sensoryFeedback(.impact(weight: .light), trigger: sentCount)
         .sensoryFeedback(.impact(weight: .medium), trigger: recorder.recording) { _, isRecording in isRecording }
         .sensoryFeedback(.success, trigger: isLocked) { _, isLocked in isLocked }
+        .sheet(item: $asking, onDismiss: {
+            switch agreed {
+            case .picker: isPicking = true
+            case .voice: hintCount += 1
+            case .draft: sendDraft()
+            case nil: break
+            }
+            agreed = nil
+        }) { asked in
+            SaiInfoSheet { agreed = asked }.hiddenWhenLocked()
+        }
         .alert("Mikrofon není povolený", isPresented: $isMicDenied) {
             Button("Otevřít Nastavení") {
                 if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
@@ -117,9 +147,8 @@ struct ChatComposer: View {
                 }
             if !showsMic {
                 Button {
-                    send(text, draft)
-                    text = ""
-                    draft = nil
+                    // Souhlas šel mezitím odvolat, třeba u rozepsané fotky.
+                    if draft != nil, !SaiConsent.isGiven { asking = .draft } else { sendDraft() }
                 } label: {
                     sendIcon
                         .opacity(canSend ? 1 : 0.35)
@@ -140,6 +169,12 @@ struct ChatComposer: View {
             .foregroundStyle(SkrblaTheme.ink)
             .frame(width: 36, height: 36)
             .background(SkrblaTheme.lime, in: Circle())
+    }
+
+    private func sendDraft() {
+        send(text, draft)
+        text = ""
+        draft = nil
     }
 
     private func send(_ body: String, _ outgoing: ChatOutgoing? = nil) {
@@ -220,7 +255,7 @@ struct ChatComposer: View {
     private var attachButton: some View {
         Button {
             problem = nil
-            isPicking = true
+            if SaiConsent.isGiven { isPicking = true } else { asking = .picker }
         } label: {
             Image(systemName: "plus")
                 .font(.system(size: 18, weight: .semibold))
@@ -295,6 +330,7 @@ struct ChatComposer: View {
                 .accessibilityLabel("Nahrát hlasovou zprávu")
                 .accessibilityAddTraits(.isButton)
                 .accessibilityAction {
+                    guard SaiConsent.isGiven else { return asking = .voice }
                     beginVoice()
                     isLocked = recorder.recording
                 }
@@ -307,7 +343,7 @@ struct ChatComposer: View {
                 // Jedno stisknutí je jeden pokus, po zahození se nenahrává znovu.
                 if !isPressed {
                     isPressed = true
-                    beginVoice()
+                    if SaiConsent.isGiven { beginVoice() }
                 }
                 guard recorder.recording, !isLocked else { return }
                 drag = CGSize(width: min(0, value.translation.width), height: min(0, value.translation.height))
@@ -320,6 +356,8 @@ struct ChatComposer: View {
             }
             .onEnded { _ in
                 isPressed = false
+                // Okno až po puštění, jinak by stisknutí přerušilo a mikrofon by zůstal viset.
+                guard SaiConsent.isGiven else { return asking = .voice }
                 if !isLocked { finishVoice() }
             }
     }

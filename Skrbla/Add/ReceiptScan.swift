@@ -2,7 +2,7 @@
 //  ReceiptScan.swift
 //  Skrbla
 //
-//  Účtenka z fotky: čte ji server Skrbly přes OpenAI, nic neukládá. Položky se uloží až s výdajem.
+//  Účtenka z fotky: čte ji server Skrbly přes externí umělou inteligenci, nic neukládá. Položky se uloží až s výdajem.
 //
 
 import SwiftUI

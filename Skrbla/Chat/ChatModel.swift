@@ -17,17 +17,28 @@ final class ChatModel {
         var outgoing: ChatOutgoing?
         /// Průběh nahrávání přílohy, 0 až 1.
         var progress: Double?
+        /// Proč zprávu SAI nepustila. Poslat ji znovu nejde.
+        var refusal: String?
         /// Při nahrazení odesílané zprávy tou ze serveru se nemění.
         var id: String { message.clientId }
+        /// Příloha je celá na serveru a SAI ji čte.
+        var isChecking: Bool { status == .sending && (progress ?? 0) >= 1 }
+    }
+
+    /// Neodeslaná zpráva zpátky v poli na psaní.
+    struct Rewrite: Equatable {
+        var text: String
+        var outgoing: ChatOutgoing?
     }
 
     /// Kam už moje zpráva došla.
     enum Delivery: Equatable {
-        case sending, sent, delivered, read
+        case sending, checking, sent, delivered, read
 
         var title: String {
             switch self {
             case .sending: return "Odesílá se"
+            case .checking: return "Kontroluje se"
             case .sent: return "Odesláno"
             case .delivered: return "Doručeno"
             case .read: return "Přečteno"
@@ -49,6 +60,8 @@ final class ChatModel {
     var actionError: String?
     /// Zpráva, na kterou právě píšu odpověď.
     var replyingTo: ChatMessage?
+    /// Převezme si ji pole na psaní.
+    var rewrite: Rewrite?
 
     @ObservationIgnored private var conversationID: String?
     @ObservationIgnored private var isPolling = false
@@ -82,7 +95,7 @@ final class ChatModel {
         guard item.message.isMine, !item.message.isDeleted else { return nil }
         switch item.status {
         case .failed: return nil
-        case .sending: return .sending
+        case .sending: return item.isChecking ? .checking : .sending
         case .sent:
             if item.message.cursor <= read { return .read }
             return item.message.cursor <= delivered ? .delivered : .sent
@@ -194,6 +207,7 @@ final class ChatModel {
                 item.message.body = ""
                 item.message.media = nil
                 item.message.split = nil
+                item.message.caution = nil
                 item.message.replyTo = nil
             }
             // Smazaná zpráva nesmí zůstat čitelná ani v citaci.
@@ -275,8 +289,11 @@ final class ChatModel {
     }
 
     func retry(_ item: Item) async {
+        // Bez souhlasu se příloha vrátí k úpravě, tam se na něj aplikace zeptá znovu.
+        if item.outgoing != nil, !SaiConsent.isGiven { return edit(item) }
         guard let index = items.firstIndex(where: { $0.id == item.id && $0.status == .failed }) else { return }
         items[index].status = .sending
+        items[index].refusal = nil
         await deliver(item.id)
     }
 
@@ -284,6 +301,14 @@ final class ChatModel {
         items.removeAll { $0.id == item.id && $0.status == .failed }
         item.outgoing?.deleteFile()
         sendError = nil
+    }
+
+    /// Zprávu, kterou SAI nepustila, vrátí k úpravě i s přílohou a citací.
+    func edit(_ item: Item) {
+        guard let index = items.firstIndex(where: { $0.id == item.id && $0.status == .failed }) else { return }
+        items.remove(at: index)
+        if let quoted = item.message.replyTo?.id { replyingTo = items.first { $0.message.id == quoted && !$0.message.isDeleted }?.message }
+        rewrite = Rewrite(text: item.message.body, outgoing: item.outgoing)
     }
 
     private func deliver(_ clientID: String) async {
@@ -295,6 +320,8 @@ final class ChatModel {
             let sent: ChatSent
             if let outgoing = item.outgoing {
                 setProgress(0, clientID)
+                // Bez souhlasu server přílohu odmítne.
+                if SaiConsent.isGiven { fields["ai_consent"] = "1" }
                 sent = try await session.upload(
                     "chats/with/\(other.id)", fields: fields.merging(outgoing.fields) { $1 }, files: outgoing.uploads
                 ) { [weak self] value in
@@ -308,11 +335,15 @@ final class ChatModel {
             apply(sent.conversation)
             if sent.conversation.isOutgoingRequest { refusal = Self.pendingText }
         } catch {
+            let error = error as? ServerError
+            let isRefused = error?.code == "rules"
             if let index = items.firstIndex(where: { $0.id == clientID && $0.status == .sending }) {
                 items[index].status = .failed
                 items[index].progress = nil
+                items[index].refusal = isRefused ? error?.message : nil
             }
-            if let error = error as? ServerError, error.status != 0 { sendError = error.message }
+            // Důvod od SAI je přímo u zprávy.
+            if let error, error.status != 0, !isRefused { sendError = error.message }
         }
     }
 

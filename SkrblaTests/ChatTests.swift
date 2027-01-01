@@ -41,6 +41,39 @@ struct ChatTests {
         #expect(page.deleted == ["z"])
     }
 
+    // MARK: - SAI
+
+    private func decode(caution: String) throws -> ChatMessage {
+        try ServerSession.decode(ChatMessage.self, Data("""
+        {"id":"m","cursor":1,"client_id":"a1","is_mine":false,"kind":"photo","body":"","media":null,"reply_to":null,
+        "split":null,"caution":\(caution),"is_deleted":false,"created_at":"2026-12-21T20:15:42Z"}
+        """.utf8))
+    }
+
+    @Test func decodesCautions() throws {
+        let scam = try decode(caution: #"{"kind":"scam","text":"Pozor."}"#)
+        #expect(scam.caution == ChatCaution(kind: .scam, text: "Pozor."))
+        // Novější server smí přidat další druhy.
+        let new = try decode(caution: #"{"kind":"neznámý","text":"Nové."}"#)
+        #expect(new.caution == ChatCaution(kind: .unknown, text: "Nové."))
+        #expect(try decode(caution: "null").caution == nil)
+    }
+
+    @Test func checkingStartsWhenUploadEnds() {
+        var item = ChatModel.Item(message: message(.max, isMine: true), status: .sending, progress: 0.6)
+        #expect(!item.isChecking)
+        item.progress = 1
+        #expect(ChatModel.delivery(of: item, delivered: 0, read: 0) == .checking)
+        item.status = .failed
+        #expect(!item.isChecking)
+    }
+
+    @Test func deletedMessageLosesCaution() {
+        var message = message(1)
+        message.caution = ChatCaution(kind: .link, text: "Pozor.")
+        #expect(ChatModel.removing(["m1"], from: ChatModel.merge([], [message]))[0].message.caution == nil)
+    }
+
     @Test func serverMessageReplacesSendingOne() {
         let sending = ChatModel.Item(message: message(.max, client: "a", isMine: true), status: .sending)
         let failed = ChatModel.Item(message: message(.max, client: "b", isMine: true), status: .failed)

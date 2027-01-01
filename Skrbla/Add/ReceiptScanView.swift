@@ -150,7 +150,7 @@ struct ReceiptScanView: View {
                         ReceiptButton(title: "Vyfotit", systemImage: "camera.fill", action: shoot)
                     }
                     ReceiptButton(title: "Vybrat z fotek", systemImage: "photo", isProminent: !ReceiptCamera.isSupported, action: pick)
-                    Text("Fotku přečte OpenAI, které si ji může nechat až 30 dní. Skrbla ji neukládá.")
+                    Text("Fotku přečte externí umělá inteligence a\u{00A0}může si ji nechat až 30 dní. Skrbla ji neukládá.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)

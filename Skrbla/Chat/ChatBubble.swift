@@ -190,7 +190,7 @@ private struct DeliveryBubble: View {
 
     private var level: CGFloat {
         switch delivery {
-        case .sending: return 0.15 + 0.3 * (progress ?? 0)
+        case .sending, .checking: return 0.15 + 0.3 * (progress ?? 0)
         case .sent: return 0.5
         case .delivered, .read: return 1
         }

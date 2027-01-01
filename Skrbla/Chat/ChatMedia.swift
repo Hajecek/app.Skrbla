@@ -15,7 +15,8 @@ import SwiftUI
 enum ChatOutgoing: Equatable, Sendable {
     /// JPEG.
     case photo(Data)
-    case video(URL, durationMs: Int, poster: Data)
+    /// `frames` je arch se snímky, server podle něj video zkontroluje a neuloží ho.
+    case video(URL, durationMs: Int, poster: Data, frames: Data)
     case voice(URL, durationMs: Int, waveform: [Int])
 
     var kind: ChatKind {
@@ -29,7 +30,7 @@ enum ChatOutgoing: Equatable, Sendable {
     /// Obrázek do bubliny, než zprávu potvrdí server.
     var preview: Data? {
         switch self {
-        case .photo(let data), .video(_, _, let data): return data
+        case .photo(let data), .video(_, _, let data, _): return data
         case .voice: return nil
         }
     }
@@ -37,7 +38,7 @@ enum ChatOutgoing: Equatable, Sendable {
     var file: URL? {
         switch self {
         case .photo: return nil
-        case .video(let url, _, _), .voice(let url, _, _): return url
+        case .video(let url, _, _, _), .voice(let url, _, _): return url
         }
     }
 
@@ -46,7 +47,7 @@ enum ChatOutgoing: Equatable, Sendable {
         case .photo(let data):
             let size = UIImage(data: data)?.size
             return ChatAttachment(width: size.map { Int($0.width) }, height: size.map { Int($0.height) })
-        case .video(_, let duration, let poster):
+        case .video(_, let duration, let poster, _):
             let size = UIImage(data: poster)?.size
             return ChatAttachment(width: size.map { Int($0.width) }, height: size.map { Int($0.height) }, durationMs: duration)
         case .voice(_, let duration, let waveform):
@@ -57,7 +58,7 @@ enum ChatOutgoing: Equatable, Sendable {
     var fields: [String: String] {
         switch self {
         case .photo: return [:]
-        case .video(_, let duration, _): return ["duration_ms": String(duration)]
+        case .video(_, let duration, _, _): return ["duration_ms": String(duration)]
         case .voice(_, let duration, let waveform):
             return ["duration_ms": String(duration), "waveform": waveform.map(String.init).joined(separator: ",")]
         }
@@ -67,10 +68,11 @@ enum ChatOutgoing: Equatable, Sendable {
         switch self {
         case .photo(let data):
             return [ServerUpload(name: "media", filename: "photo.jpg", type: "image/jpeg", source: .data(data))]
-        case .video(let url, _, let poster):
+        case .video(let url, _, let poster, let frames):
             return [
                 ServerUpload(name: "media", filename: "video.mp4", type: "video/mp4", source: .file(url)),
-                ServerUpload(name: "poster", filename: "poster.jpg", type: "image/jpeg", source: .data(poster))
+                ServerUpload(name: "poster", filename: "poster.jpg", type: "image/jpeg", source: .data(poster)),
+                ServerUpload(name: "frames", filename: "frames.jpg", type: "image/jpeg", source: .data(frames))
             ]
         case .voice(let url, _, _):
             return [ServerUpload(name: "media", filename: "voice.m4a", type: "audio/mp4", source: .file(url))]
@@ -88,13 +90,14 @@ struct ChatMediaProblem: Error, Equatable {
     var detail: String
 
     static let tooLong = ChatMediaProblem(title: "Video je moc dlouhé", detail: "Poslat jde nejvýš 1 minuta. Zkrať ho ve Fotkách a vyber znovu.")
-    static let tooBig = ChatMediaProblem(title: "Video je moc velké", detail: "Ani po zmenšení se nevešlo do 30 MB. Zkus kratší.")
+    static let tooBig = ChatMediaProblem(title: "Video je moc velké", detail: "Ani po zmenšení se nevešlo do 25 MB. Zkus kratší.")
     static let unreadable = ChatMediaProblem(title: "Nepodařilo se načíst", detail: "Soubor je možná jen na iCloudu, nebo má nepodporovaný formát. Zkus jiný.")
 }
 
 enum ChatMediaPrep {
     private static let maxVideoSeconds = 60.0
-    private static let maxVideoBytes = 30 * 1024 * 1024
+    /// Ve větším souboru SAI neuslyší zvuk.
+    private static let maxVideoBytes = 25_000_000
 
     private struct PickedMovie: Transferable {
         let url: URL
@@ -153,8 +156,8 @@ enum ChatMediaPrep {
             do {
                 try await export.export(to: output, as: .mp4)
                 let size = try output.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
-                if size <= maxVideoBytes, let poster = await poster(output) {
-                    return .video(output, durationMs: Int(min(seconds, maxVideoSeconds) * 1000), poster: poster)
+                if size <= maxVideoBytes, let poster = await poster(output), let frames = await frames(output, seconds: seconds) {
+                    return .video(output, durationMs: Int(min(seconds, maxVideoSeconds) * 1000), poster: poster, frames: frames)
                 }
                 try? FileManager.default.removeItem(at: output)
                 if size <= maxVideoBytes { throw ChatMediaProblem.unreadable }
@@ -173,6 +176,31 @@ enum ChatMediaPrep {
         generator.maximumSize = CGSize(width: 1280, height: 1280)
         guard let frame = try? await generator.image(at: CMTime(seconds: 0.1, preferredTimescale: 600)).image else { return nil }
         return UIImage(cgImage: frame).jpegData(compressionQuality: 0.8)
+    }
+
+    /// Arch 4 × 3 snímků rovnoměrně z celého videa.
+    static func frames(_ url: URL, seconds: Double) async -> Data? {
+        let (columns, rows) = (4, 3)
+        let generator = AVAssetImageGenerator(asset: AVURLAsset(url: url))
+        generator.appliesPreferredTrackTransform = true
+        generator.maximumSize = CGSize(width: 360, height: 360)
+        var images: [CGImage] = []
+        for index in 0..<(columns * rows) {
+            // Snímek ze středu každého dílu, první a poslední bývá černý.
+            let time = CMTime(seconds: seconds * (Double(index) + 0.5) / Double(columns * rows), preferredTimescale: 600)
+            if let image = try? await generator.image(at: time).image { images.append(image) }
+        }
+        guard let first = images.first else { return nil }
+        let cell = CGSize(width: first.width, height: first.height)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let size = CGSize(width: cell.width * CGFloat(columns), height: cell.height * CGFloat(rows))
+        return UIGraphicsImageRenderer(size: size, format: format).jpegData(withCompressionQuality: 0.7) { _ in
+            for (index, image) in images.enumerated() {
+                let origin = CGPoint(x: cell.width * CGFloat(index % columns), y: cell.height * CGFloat(index / columns))
+                UIImage(cgImage: image).draw(in: CGRect(origin: origin, size: cell))
+            }
+        }
     }
 
     nonisolated static func temporaryFile(_ ext: String) -> URL {

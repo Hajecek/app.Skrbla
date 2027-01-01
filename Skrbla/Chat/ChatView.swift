@@ -24,6 +24,7 @@ struct ChatView: View {
     @State private var isConfirmingHide = false
     @State private var isConfirmingBlock = false
     @State private var isReported = false
+    @State private var isSaiInfoShown = false
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.launchCoverShown) private var launchCoverShown
@@ -60,6 +61,7 @@ struct ChatView: View {
                 ToolbarItem(placement: .topBarTrailing) { menu }
             }
             .fullScreenCover(item: $viewing) { ChatMediaViewer(item: $0).hiddenWhenLocked() }
+            .sheet(isPresented: $isSaiInfoShown) { SaiInfoSheet().hiddenWhenLocked() }
     }
 
     // MARK: - Zprávy
@@ -213,6 +215,11 @@ struct ChatView: View {
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
+                Button("SAI tu hlídá podvody a sprosťárny", systemImage: "shield.lefthalf.filled") { isSaiInfoShown = true }
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.primary)
+                    .buttonStyle(.plain)
+                    .frame(minHeight: 44)
             }
         }
         .padding(.top, 60)
@@ -241,7 +248,14 @@ struct ChatView: View {
                     model.replyingTo = item.message
                 })
             }
-            if item.status == .failed {
+            if let caution = item.message.caution {
+                SaiCautionNote(caution: caution, onReport: isMine ? nil : { reporting = Report(message: item) })
+                    .padding(.leading, isMine ? 0 : 36)
+            }
+            if item.isChecking { SaiCheckingNote() }
+            if let refusal = item.refusal {
+                SaiRefusalNote(reason: refusal, onEdit: item.message.body.isEmpty ? nil : { model.edit(item) }) { model.discard(item) }
+            } else if item.status == .failed {
                 Button("Neodesláno. Zkusit znovu", systemImage: "exclamationmark.circle.fill") {
                     Task { await model.retry(item) }
                 }
@@ -250,6 +264,7 @@ struct ChatView: View {
                 .frame(minHeight: 32)
             }
         }
+        .animation(.snappy, value: item.isChecking)
         .frame(maxWidth: .infinity, alignment: isMine ? .trailing : .leading)
         .padding(isMine ? .leading : .trailing, isMine ? 56 : 40)
     }
@@ -310,6 +325,7 @@ struct ChatView: View {
                 }
                 Button("Nahlásit", systemImage: "flag") { reporting = Report() }
             }
+            Button("Co hlídá SAI", systemImage: "shield.lefthalf.filled") { isSaiInfoShown = true }
             Button("Zablokovat", systemImage: "hand.raised", role: .destructive) { isConfirmingBlock = true }
             if model.conversation != nil {
                 Button("Smazat konverzaci", systemImage: "trash", role: .destructive) { isConfirmingHide = true }

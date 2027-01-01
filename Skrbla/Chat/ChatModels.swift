@@ -67,6 +67,8 @@ struct ChatMessage: Decodable, Identifiable, Equatable {
     var replyTo: ChatQuote?
     /// Podíl z rozdělené transakce.
     var split: ChatSplit?
+    /// Varování od SAI.
+    var caution: ChatCaution?
     var isDeleted: Bool
     var createdAt: Date
 

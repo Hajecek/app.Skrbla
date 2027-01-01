@@ -303,6 +303,12 @@ private struct ConversationRow: View {
                         .foregroundStyle(conversation.isUnread ? SkrblaTheme.text(colorScheme) : .secondary)
                 }
                 HStack(spacing: 8) {
+                    if isSuspicious {
+                        Image(systemName: "exclamationmark.shield.fill")
+                            .font(.subheadline)
+                            .foregroundStyle(SkrblaTheme.mustard)
+                            .accessibilityLabel("Podezřelá zpráva")
+                    }
                     Text(conversation.isTyping ? "píše…" : preview)
                         .font(.subheadline.weight(conversation.isUnread ? .semibold : .regular))
                         .foregroundStyle(conversation.isTyping ? AnyShapeStyle(.green) : conversation.isUnread ? AnyShapeStyle(.primary) : AnyShapeStyle(.secondary))
@@ -326,6 +332,11 @@ private struct ConversationRow: View {
         }
         .contentShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
         .accessibilityElement(children: .combine)
+    }
+
+    private var isSuspicious: Bool {
+        guard let message = conversation.lastMessage, !message.isMine, !conversation.isTyping else { return false }
+        return message.caution != nil
     }
 
     private var preview: String {
