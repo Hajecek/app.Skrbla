@@ -17,7 +17,6 @@ struct GoogleTicket {
 
 @MainActor
 final class GoogleSignIn: NSObject, ASWebAuthenticationPresentationContextProviding {
-    private static let callbackScheme = "com.hajecek.skrbla"
     private var session: ASWebAuthenticationSession?
 
     func signIn() async throws -> GoogleTicket {
@@ -26,13 +25,11 @@ final class GoogleSignIn: NSObject, ASWebAuthenticationPresentationContextProvid
             .appending(queryItems: [URLQueryItem(name: "challenge", value: SignInSecret.challenge(for: verifier))])
         defer { session = nil }
         let callback: URL = try await withCheckedThrowingContinuation { continuation in
-            let session = ASWebAuthenticationSession(url: url, callback: .customScheme(Self.callbackScheme)) { @Sendable url, error in
+            let session = ASWebAuthenticationSession(url: url, callback: Self.callback(for: ServerConfig.siteURL)) { @Sendable url, error in
                 if let url {
                     continuation.resume(returning: url)
-                } else if (error as? ASWebAuthenticationSessionError)?.code == .canceledLogin {
-                    continuation.resume(throwing: SignInError.cancelled)
                 } else {
-                    continuation.resume(throwing: SignInError.failed)
+                    continuation.resume(throwing: Self.reason(for: error))
                 }
             }
             session.presentationContextProvider = self
@@ -41,6 +38,19 @@ final class GoogleSignIn: NSObject, ASWebAuthenticationPresentationContextProvid
             session.start()
         }
         return GoogleTicket(ticket: try Self.ticket(from: callback), verifier: verifier)
+    }
+
+    /// Adresu na doméně Skrbly iOS předá jen nám: web nás uvádí v `.well-known/apple-app-site-association`
+    /// a aplikace web v `Skrbla.entitlements`. Vlastní schéma je jen pro místní server bez HTTPS.
+    nonisolated static func callback(for site: URL) -> ASWebAuthenticationSession.Callback {
+        guard site.scheme == "https", let host = site.host() else { return .customScheme("com.hajecek.skrbla") }
+        return .https(host: host, path: "/auth/app-return")
+    }
+
+    /// Když iOS neověří doménu, hlásí zrušení jako od člověka, jen k němu přidá důvod.
+    nonisolated static func reason(for error: Error?) -> SignInError {
+        guard let error = error as? ASWebAuthenticationSessionError, error.code == .canceledLogin else { return .failed }
+        return error.userInfo[NSLocalizedFailureReasonErrorKey] == nil ? .cancelled : .failed
     }
 
     nonisolated static func ticket(from callback: URL) throws -> String {
