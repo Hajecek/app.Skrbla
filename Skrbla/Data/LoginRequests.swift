@@ -192,6 +192,8 @@ final class LoginRequests {
 final class LoginProtection {
     static let shared = LoginProtection()
 
+    enum Change { case on, off, newCode }
+
     /// Účet má heslo a server to umí.
     private(set) var isAvailable = false
     private(set) var isOn = false
@@ -200,7 +202,22 @@ final class LoginProtection {
     var recoveryCode: String?
     var failure: String?
 
+    /// Vrací nový záchranný kód, po vypnutí nic.
+    @ObservationIgnored private let send: (_ method: String, _ body: [String: String]) async throws -> String?
+    @ObservationIgnored private let isOwner: () async -> Bool
     @ObservationIgnored private var epoch = 0
+
+    init(
+        send: @escaping (_ method: String, _ body: [String: String]) async throws -> String? = { method, body in
+            struct Answer: Decodable { var recoveryCode: String? }
+            let answer: Answer = try await ServerSession.shared.send(method, "me/login-approval", body: body)
+            return answer.recoveryCode
+        },
+        isOwner: @escaping () async -> Bool = { await OwnerCheck.shared.confirm() }
+    ) {
+        self.send = send
+        self.isOwner = isOwner
+    }
 
     func load() async {
         struct State: Decodable { var available: Bool, enabled: Bool }
@@ -212,30 +229,16 @@ final class LoginProtection {
         isOn = state.enabled
     }
 
-    /// Zapne potvrzování, u zapnutého vydá nový záchranný kód a starý tím skončí.
-    func turnOn() async {
-        await change {
-            struct Code: Decodable { var recoveryCode: String }
-            let answer: Code = try await ServerSession.shared.send("POST", "me/login-approval")
-            return answer.recoveryCode
-        }
-    }
-
-    func turnOff() async {
-        await change {
-            let _: ServerSession.Empty = try await ServerSession.shared.send("DELETE", "me/login-approval")
-            return nil
-        }
-    }
-
-    private func change(_ request: () async throws -> String?) async {
+    /// Zapne a vypne potvrzování. Nový záchranný kód znamená konec toho starého. Heslo kontroluje server.
+    func apply(_ change: Change, password: String) async {
         guard !isBusy else { return }
+        guard !password.isEmpty else { return failure = "Bez hesla to nepůjde." }
         isBusy = true
         defer { isBusy = false }
         let started = epoch
-        guard await OwnerCheck.shared.confirm() else { return }
+        guard await isOwner() else { return }
         do {
-            let code = try await request()
+            let code = try await send(change == .off ? "DELETE" : "POST", ["password": password])
             guard started == epoch else { return }
             isOn = code != nil
             recoveryCode = code

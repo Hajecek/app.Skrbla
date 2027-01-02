@@ -10,6 +10,9 @@ import SwiftUI
 struct LoginProtectionSection: View {
     @State private var protection = LoginProtection.shared
     @EnvironmentObject private var appDelegate: AppDelegate
+    /// Na co se právě ptáme heslem.
+    @State private var asked: LoginProtection.Change?
+    @State private var password = ""
 
     var body: some View {
         // Účet přes Apple nebo Google heslo nemá, není co chránit.
@@ -17,7 +20,7 @@ struct LoginProtectionSection: View {
             Section {
                 Toggle(isOn: Binding(
                     get: { protection.isOn },
-                    set: { isOn in Task { isOn ? await protection.turnOn() : await protection.turnOff() } }
+                    set: { asked = $0 ? .on : .off }
                 )) {
                     Label("Potvrzovat v telefonu", systemImage: "lock.iphone")
                 }
@@ -28,6 +31,20 @@ struct LoginProtectionSection: View {
                 )) { code in
                     RecoveryCodeView(code: code.text).hiddenWhenLocked()
                 }
+                .alert("Ještě heslo", isPresented: Binding(
+                    get: { asked != nil }, set: { if !$0 { asked = nil } }
+                ), presenting: asked) { change in
+                    SecureField("Heslo", text: $password)
+                        .textContentType(.password)
+                    Button(change.title) {
+                        let typed = password
+                        Task { await protection.apply(change, password: typed) }
+                    }
+                    Button("Zrušit", role: .cancel) {}
+                } message: { _ in
+                    Text("Na tohle odemčený telefon nestačí.")
+                }
+                .onChange(of: asked) { password = "" }
                 .alert("Nejde to přepnout", isPresented: Binding(
                     get: { protection.failure != nil }, set: { if !$0 { protection.failure = nil } }
                 )) {
@@ -37,7 +54,7 @@ struct LoginProtectionSection: View {
                 }
 
                 if protection.isOn {
-                    Button("Nový záchranný kód") { Task { await protection.turnOn() } }
+                    Button("Nový záchranný kód") { asked = .newCode }
                         .disabled(protection.isBusy)
                 }
             } header: {
@@ -47,6 +64,16 @@ struct LoginProtectionSection: View {
                     ? "Oznámení máš vypnutá, žádost o přihlášení najdeš až tady ve Skrble."
                     : "Ukradené heslo pak zloději nestačí. Musel by ti vzít i telefon.")
             }
+        }
+    }
+}
+
+private extension LoginProtection.Change {
+    var title: String {
+        switch self {
+        case .on: "Zapnout"
+        case .off: "Vypnout"
+        case .newCode: "Vydat nový kód"
         }
     }
 }
